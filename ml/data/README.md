@@ -7,12 +7,12 @@ This directory contains dataset resources used for training, benchmarking, and d
 ## 1. Synthetic Demonstration Data (`synthetic/`)
 
 - **Files:**
-  - `ml/data/synthetic/demo.csv` (1,000 synthetic records)
-  - `ml/data/synthetic/demo_customers.csv` (1,000 synthetic records)
+  - `ml/data/synthetic/demo.csv` (2,000 synthetic records, 21 columns, 10.0% `Churn=Yes`)
+  - `ml/data/synthetic/demo_customers.csv` (1,500 synthetic records, 21 columns, 9.6% `Churn=Yes`)
 - **Origin & Nature:**
   - These datasets are **100% synthetic and programmatically generated** using `scripts/generate_demo_data.py`.
   - They do **NOT** contain, represent, or derive from real customer or corporate records.
-  - The statistical generation uses randomized parametric distributions (normal, beta, and binomial distributions) with an artificial logistic churn ground truth function yielding an approximate 26–28% churn rate.
+  - The schema is inspired by the public IBM Telco Customer Churn dataset, while values and labels are generated using parametric distributions and an artificial logistic churn function.
 - **Redistribution:**
   - Fully safe for open-source distribution and offline testing.
 

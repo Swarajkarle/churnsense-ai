@@ -2,261 +2,185 @@
 
 > **AI-Powered Customer Churn Intelligence & Retention Platform**
 
+[![CI](https://github.com/Swarajkarle/churnsense-ai/actions/workflows/ci.yml/badge.svg)](https://github.com/Swarajkarle/churnsense-ai/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![Python](https://img.shields.io/badge/Python-3.11+-green.svg)](https://python.org)
+[![Python](https://img.shields.io/badge/Python-3.11-green.svg)](https://python.org)
 [![Next.js](https://img.shields.io/badge/Next.js-14-black.svg)](https://nextjs.org)
 [![FastAPI](https://img.shields.io/badge/FastAPI-0.111-teal.svg)](https://fastapi.tiangolo.com)
 
 ---
 
-## 📌 Project Overview
+## Project Overview
 
-**ChurnSense AI** is a full-stack, production-quality AI platform built as a college software project for copyright registration. It helps organizations identify customers who are likely to churn, understand *why* they are at risk, and receive explainable retention recommendations.
-
-> ⚠️ **Originality Notice**: This software implementation — including its source code, architecture, UI/UX design, feature engineering pipeline, explainability layer, recommendation engine, and documentation — is an original work created by the authors. It does not copy any existing GitHub repository or commercial product.
->
-> General-purpose libraries (scikit-learn, XGBoost, SHAP, FastAPI, Next.js, etc.) are open-source tools used as dependencies; ownership of those libraries is not claimed.
+**ChurnSense AI** is a full-stack customer churn prediction, explainability, and retention platform. It enables teams to upload tabular customer datasets, train and benchmark multiple classification models without data leakage, run individual or bulk inference with SHAP explanations, and generate retention recommendations.
 
 ---
 
-## 🔴 Problem Statement
-
-Customer churn — the loss of a client or subscriber — is one of the most significant challenges for subscription-based and service-oriented businesses. Acquiring a new customer is typically 5–7× more expensive than retaining an existing one. Yet most organizations lack actionable tools to:
-
-1. Identify *which* customers are likely to leave before they do.
-2. Understand *why* those customers are at risk.
-3. Take *specific, data-driven actions* to retain them.
-
-ChurnSense AI addresses all three gaps in a single integrated platform.
-
----
-
-## ✨ Features
-
-| Category | Capabilities |
-|---|---|
-| **Data Management** | CSV upload, validation, quality analysis, preprocessing |
-| **ML Pipeline** | Logistic Regression, Decision Tree, Random Forest, Gradient Boosting, XGBoost |
-| **Model Management** | Versioning, comparison, metrics, confusion matrix |
-| **Predictions** | Individual & bulk prediction, risk categorization |
-| **Explainability** | SHAP-based feature attribution per prediction |
-| **Recommendations** | Original rule-based retention recommendation engine |
-| **Analytics** | Executive dashboard, churn trends, segment analysis |
-| **Customer 360** | Full customer profile with prediction, explanation, history |
-| **Reports** | Exportable PDF/JSON reports |
-| **Auth** | JWT-based authentication with role-based access |
-
----
-
-## 🏗️ Architecture
+## Architecture
 
 ```
-User
+User Browser
  ↓
-Next.js 14 Frontend (TypeScript + Tailwind CSS + shadcn/ui)
+Next.js 14 Frontend (TypeScript · Tailwind CSS · TanStack Query · Zustand)
+ ↓  REST + JWT Bearer Auth (/api/v1)
+FastAPI Backend (Python 3.11 · SQLAlchemy 2.x async · Alembic)
+ ├── Services (backend/app/services/):
+ │   ├── DatasetService (CSV validation, column profiling, quality scoring)
+ │   ├── TrainingService (async training orchestration & DB metric persistence)
+ │   ├── PredictionService (bundled inference, risk tiering, SHAP + rules)
+ │   ├── RetentionRecommendationEngine (rule + SHAP factor recommendations)
+ │   ├── AnalyticsService (organization-scoped KPIs, trends, segments)
+ │   └── ReportService (structured JSON report generation)
+ └── ML Layer (backend/app/ml/):
+     ├── ChurnFeatureEngineer (case-insensitive deterministic features)
+     ├── ChurnPreprocessor (ID dropping, median/mode imputation, OHE, scaling)
+     ├── ModelTrainer (stratified split, k-fold CV, imbalance handling, bundling)
+     └── ExplainabilityService (SHAP TreeExplainer / LinearExplainer + fallback)
  ↓
-FastAPI REST API (Python 3.11+)
+PostgreSQL 15 (14-table normalized schema)
  ↓
- ┌──────────────────────────────────────┐
- │  Auth Service                        │
- │  Customer Service                    │
- │  Dataset Service                     │
- │  Analytics Service                   │
- │  Prediction Service                  │
- │  Model Training Service              │
- │  Explainability Service (SHAP)       │
- │  Recommendation Engine               │
- │  Report Service                      │
- └──────────────────────────────────────┘
- ↓
-PostgreSQL (Supabase)
- ↓
-ML Model Repository (Joblib)
+ML Artifact Bundles (Joblib: pipeline + preprocessor + model + background + metadata JSON)
 ```
 
 ---
 
-## 🛠️ Technology Stack
+## ML Workflow & Reproducibility
 
-### Frontend
-- **Next.js 14** — App Router, SSR/SSG
-- **TypeScript** — Full type safety
-- **Tailwind CSS** — Utility-first styling
-- **shadcn/ui** — Accessible component primitives
-- **Recharts** — Charts and visualizations
-- **TanStack Query** — Server state management
-- **Zustand** — Client state management
-- **React Hook Form + Zod** — Form validation
+1. **Leakage-Free Splitting**
+   - A stratified held-out test set (default `20%`) is separated **before** any imputation, encoding, scaling, or resampling.
+2. **Stratified K-Fold Cross-Validation**
+   - Inside the training split only, `StratifiedKFold` (default `5` folds) builds a fresh `Pipeline(ChurnPreprocessor -> [SMOTE] -> Estimator)` per fold so fold validation sets never leak into preprocessing or oversampling.
+   - During benchmarking (`--benchmark-all`), the winning algorithm is selected **strictly from mean CV metrics** (`cv.roc_auc`, with `cv.pr_auc` and `cv.f1_score` tie-breakers) — never from the held-out test set.
+3. **Class Imbalance Handling**
+   - Configurable via `handle_imbalance`: `class_weight` (balanced weights / `scale_pos_weight`), `smote` (applied only inside training folds via `imblearn.pipeline.Pipeline`), or `none`.
+4. **Reproducible Bundled Artifacts**
+   - Seeds are set across Python, NumPy, splits, CV, SMOTE, and every estimator.
+   - Each trained run writes a single `model_<id>.joblib` bundle (fitted pipeline, preprocessor, estimator, 100-row transformed training background for SHAP, and metadata) alongside `metadata_<id>.json` recording hyperparameters, CV/train/test metrics, library versions, seed, and dataset SHA-256 hash.
 
-### Backend
-- **Python 3.11+** — Core language
-- **FastAPI** — REST API framework
-- **Pydantic v2** — Schema validation
-- **SQLAlchemy 2.x** — ORM
-- **Alembic** — Database migrations
-- **python-jose** — JWT tokens
-- **passlib** — Password hashing
+### Dataset (Synthetic)
+- Bundled demo datasets in [`ml/data/synthetic/`](ml/data/README.md) are **100% synthetic** (no real customer records), generated by [`scripts/generate_demo_data.py`](scripts/generate_demo_data.py) using a 21-column schema inspired by the public IBM Telco Customer Churn dataset:
+  - `ml/data/synthetic/demo.csv`: 2,000 synthetic rows, 10.0% `Churn=Yes`
+  - `ml/data/synthetic/demo_customers.csv`: 1,500 synthetic rows, 9.6% `Churn=Yes`
 
-### Machine Learning
-- **scikit-learn** — Models, pipelines, metrics
-- **XGBoost** — Gradient boosting
-- **SHAP** — Model explainability
-- **Pandas + NumPy** — Data processing
-- **Joblib** — Model persistence
-- **imbalanced-learn** — Class imbalance handling
-
-### Database
-- **PostgreSQL 15** via **Supabase**
-
-### Deployment
-- Frontend → **Vercel**
-- Backend → **Render / Railway**
-- Database → **Supabase**
+### Supported Algorithms & Reported Metrics
+- **Algorithms (5):** `logistic_regression`, `decision_tree`, `random_forest`, `gradient_boosting`, `xgboost`
+- **Metrics (CV mean ± std and held-out test):** `ROC-AUC`, `PR-AUC` (`average_precision_score`), `Precision`, `Recall`, `F1 Score`, `Accuracy`, and confusion matrix.
 
 ---
 
-## 📁 Project Structure
-
-```
-churnsense-ai/
-├── frontend/           # Next.js 14 App Router full-stack web UI
-├── backend/            # FastAPI asynchronous REST API
-├── ml/                 # Standalone ML training, benchmarks, & synthetic data
-│   ├── data/           # Synthetic demo data (safe to distribute)
-│   ├── training/       # Standalone train.py pipeline
-│   └── models/         # Model artifact documentation
-├── database/           # PostgreSQL schema.sql, seed.sql, & migrations
-├── docs/               # Comprehensive project documentation
-│   ├── architecture/   # Architecture & system design
-│   ├── api/            # REST API reference
-│   ├── user-guide/     # Platform operational guide
-│   ├── copyright/      # Formal copyright & originality documentation
-│   └── diagrams/       # Flowcharts and ER diagrams
-├── scripts/            # Dataset generators & utility scripts
-├── .env.example        # Sanitized environment template
-├── ATTRIBUTIONS.md     # Third-party open-source attribution matrix
-├── LICENSE             # MIT License
-└── docker-compose.yml  # Local stack containerization
-```
-
----
-
-## ⚡ Quick Start
+## Local Setup & Commands
 
 ### Prerequisites
-- Node.js 18+
-- Python 3.11+
-- PostgreSQL 15 (or Supabase account)
-- Git
+- Python 3.11 (`libomp` required on macOS for XGBoost)
+- Node.js 20+
+- Docker & Docker Compose (or PostgreSQL 15 locally)
 
-### 1. Clone the repository
+### 1. Backend & ML Environment
 ```bash
 git clone https://github.com/Swarajkarle/churnsense-ai.git
 cd churnsense-ai
-```
-
-### 2. Environment variables
-```bash
 cp .env.example .env
-# Edit .env with your values
+
+python3.11 -m venv .venv
+source .venv/bin/activate
+pip install --upgrade pip
+pip install -r backend/requirements.txt
 ```
 
-### 3. Database setup
+### 2. Standalone ML Training & Benchmarking
 ```bash
+# Train a single model with 5-fold CV and held-out test evaluation
+python ml/training/train.py --data ml/data/synthetic/demo.csv --algorithm logistic_regression --seed 42
+
+# Benchmark all 5 algorithms (selects winner via CV only)
+python ml/training/train.py --data ml/data/synthetic/demo.csv --benchmark-all --imbalance class_weight --seed 42
+```
+
+### 3. Running Backend Tests
+```bash
+# Default SQLite test mode
 cd backend
-pip install -r requirements.txt
-alembic upgrade head
-python -m app.core.seed  # optional demo data
+../.venv/bin/pytest tests/ -v
+
+# Against PostgreSQL (matches CI)
+TEST_DATABASE_URL="postgresql+asyncpg://churnsense_user:changeme@localhost:5432/churnsense" \
+  ../.venv/bin/pytest tests/ -v --cov=app
 ```
 
-### 4. Backend
+### 4. Running Backend & Frontend Locally
 ```bash
+# Apply migrations (with PostgreSQL running)
 cd backend
-uvicorn app.main:app --reload --port 8000
-```
+../.venv/bin/alembic upgrade head
 
-### 5. Frontend
-```bash
+# Start FastAPI backend
+../.venv/bin/uvicorn app.main:app --reload --port 8000
+
+# In another terminal, build/start Next.js frontend
 cd frontend
-npm install
+npm ci
 npm run dev
 ```
 
-Visit `http://localhost:3000`
+---
+
+## Inference API Usage
+
+1. Authenticate (`POST /api/v1/auth/register` then `POST /api/v1/auth/login`) to obtain a Bearer `access_token` (refresh tokens are rejected on protected endpoints).
+2. Train and activate a model (`POST /api/v1/models/train`, `POST /api/v1/models/{id}/activate`).
+3. Run single-customer inference:
+```bash
+curl -X POST http://localhost:8000/api/v1/predictions/customer \
+  -H "Authorization: Bearer <ACCESS_TOKEN>" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "features": {
+      "tenure": 6,
+      "Contract": "Month-to-month",
+      "MonthlyCharges": 85.5,
+      "TotalCharges": 513.0,
+      "InternetService": "Fiber optic",
+      "PaymentMethod": "Electronic check",
+      "SeniorCitizen": 0,
+      "TechSupport": "No"
+    },
+    "threshold": 0.5
+  }'
+```
+4. Bulk CSV inference: `POST /api/v1/predictions/bulk` with `multipart/form-data` (`file`).
+5. Health probe: `GET /health` returns `{"status": "healthy", "version": "1.0.0"}`.
+
+See [`docs/api/README.md`](docs/api/README.md) for the full endpoint reference.
 
 ---
 
-## 🔑 Environment Variables
-
-See [`.env.example`](.env.example) for all required variables.
-
-Key variables:
-
-| Variable | Description |
-|---|---|
-| `DATABASE_URL` | PostgreSQL connection string |
-| `SECRET_KEY` | JWT signing secret |
-| `SUPABASE_URL` | Supabase project URL |
-| `SUPABASE_ANON_KEY` | Supabase anon key |
-| `NEXT_PUBLIC_API_URL` | Backend API base URL |
-
----
-
-## 🧪 Testing
+## Docker & Compose
 
 ```bash
-# Backend tests
-cd backend
-pytest tests/ -v --cov=app
+# Build all images (backend + frontend)
+docker compose build
 
-# Frontend tests
-cd frontend
-npm run test
+# Start PostgreSQL 15, FastAPI backend (runs alembic upgrade head), and Next.js frontend
+docker compose up -d
+
+# Check container status and health
+docker compose ps
+
+# Stop and remove containers
+docker compose down
 ```
 
 ---
 
-## 📖 Documentation
+## CI Workflow
 
-- [API Documentation](docs/api/README.md)
-- [Architecture](docs/architecture/README.md)
-- [User Guide](docs/user-guide/README.md)
-- [Copyright Documentation](docs/copyright/README.md)
-- [Third-Party Attributions](ATTRIBUTIONS.md)
-
----
-
-## 🚀 Deployment
-
-### Frontend (Vercel)
-```bash
-cd frontend
-npx vercel --prod
-```
-
-### Backend (Render/Railway)
-See [Deployment Guide](docs/architecture/deployment.md).
+[`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs on every `push` and `pull_request`:
+1. **`backend-tests`**: Starts a `postgres:15-alpine` service container with dummy credentials, installs `backend/requirements.txt` on Python 3.11, runs `alembic upgrade head`, and executes `pytest tests/ -v --cov=app` directly against PostgreSQL.
+2. **`frontend-build`**: Installs `frontend/` dependencies via `npm ci` and runs `npm run build`.
+3. **`docker-build`**: Validates `docker compose config -q` and builds both `./backend` and `./frontend` Docker images.
 
 ---
 
-## ©️ Copyright & Originality
+## License
 
-The **software implementation** of ChurnSense AI — including the application architecture, source code, UI/UX design, feature engineering pipeline, explainability integration, recommendation engine logic, database design, API structure, and documentation — constitutes an original creative work developed by the authors.
-
-The general concept of customer churn prediction is not claimed as proprietary. Open-source libraries are used as dependencies under their respective licenses (see [ATTRIBUTIONS.md](ATTRIBUTIONS.md)).
-
-The software implementation, source code, documentation, UI elements, and original components created by the authors are intended to constitute the copyrightable portions of the work, subject to applicable law and the determination of the Copyright Office.
-
----
-
-## 👤 Author
-
-**Swaraj Karle**
-3rd-Year Computer Engineering Student
-Project developed: 2025–2026
-
----
-
-## 📄 License
-
-[MIT License](LICENSE) — See LICENSE file for details.
+[MIT License](LICENSE) — See `LICENSE` and [`ATTRIBUTIONS.md`](ATTRIBUTIONS.md) for third-party attributions.
