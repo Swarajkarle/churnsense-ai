@@ -10,6 +10,7 @@ They are not guaranteed causal explanations of why the customer
 will or will not churn."
 """
 
+import math
 from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
@@ -156,7 +157,10 @@ class ExplainabilityService:
         fv = feature_values[:min_len]
         fn = feature_names[:min_len]
 
-        shap_dict = {fn[i]: float(sv[i]) for i in range(min_len)}
+        shap_dict = {
+            fn[i]: (float(sv[i]) if math.isfinite(float(sv[i])) else 0.0)
+            for i in range(min_len)
+        }
 
         # Sort by absolute SHAP value
         sorted_items = sorted(shap_dict.items(), key=lambda x: abs(x[1]), reverse=True)
@@ -166,7 +170,8 @@ class ExplainabilityService:
 
         for feat, sv_val in sorted_items[:12]:
             idx = fn.index(feat) if feat in fn else 0
-            raw_val = float(fv[idx]) if idx < len(fv) else 0.0
+            raw_num = float(fv[idx]) if idx < len(fv) else 0.0
+            raw_val = raw_num if math.isfinite(raw_num) else 0.0
             direction = "positive" if sv_val > 0 else "negative"
             description = _human_readable_description(feat, raw_val, sv_val)
 
@@ -183,11 +188,12 @@ class ExplainabilityService:
             else:
                 protective_factors.append(factor)
 
+        safe_base = float(base_value) if math.isfinite(float(base_value)) else 0.0
         return {
             "shap_values": shap_dict,
             "top_risk_factors": [f.model_dump() for f in risk_factors[:5]],
             "top_protective_factors": [f.model_dump() for f in protective_factors[:5]],
-            "base_value": round(base_value, 6),
+            "base_value": round(safe_base, 6),
             "explanation_method": method,
         }
 

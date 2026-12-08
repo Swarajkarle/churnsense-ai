@@ -20,6 +20,7 @@ Evaluation metrics:
 
 import hashlib
 import json
+import math
 import os
 import platform
 import random
@@ -104,7 +105,7 @@ def _collect_library_versions() -> Dict[str, Optional[str]]:
 
 
 def _to_json_safe(obj: Any) -> Any:
-    """Recursively convert numpy/non-JSON types for clean metadata serialization."""
+    """Recursively convert numpy/non-JSON types (and NaN/Inf floats) for strict JSON storage."""
     if isinstance(obj, dict):
         return {str(k): _to_json_safe(v) for k, v in obj.items()}
     if isinstance(obj, (list, tuple)):
@@ -112,9 +113,12 @@ def _to_json_safe(obj: Any) -> Any:
     if isinstance(obj, np.integer):
         return int(obj)
     if isinstance(obj, np.floating):
-        return float(obj)
+        val = float(obj)
+        return val if math.isfinite(val) else None
+    if isinstance(obj, float):
+        return obj if math.isfinite(obj) else None
     if isinstance(obj, np.ndarray):
-        return obj.tolist()
+        return _to_json_safe(obj.tolist())
     return obj
 
 
