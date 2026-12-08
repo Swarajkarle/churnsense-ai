@@ -198,11 +198,10 @@ class ChurnFeatureEngineer:
         total_col = self._find_col(df, "total_charges", "TotalCharges")
         if monthly_col is None or total_col is None:
             return df
-        # Coerce total_charges to numeric (raw data sometimes has spaces)
+        # Coerce total_charges to numeric; keep NaNs intact for SimpleImputer
         monthly = pd.to_numeric(df[monthly_col], errors="coerce")
         total = pd.to_numeric(df[total_col], errors="coerce")
         df["monthly_to_total_ratio"] = monthly / total.replace(0, np.nan)
-        df["monthly_to_total_ratio"] = df["monthly_to_total_ratio"].fillna(1.0)
         return df
 
     def _add_service_count(self, df: pd.DataFrame) -> pd.DataFrame:
@@ -242,7 +241,7 @@ class ChurnFeatureEngineer:
             return df
         total = pd.to_numeric(df[total_col], errors="coerce")
         tenure = pd.to_numeric(df[tenure_col], errors="coerce").replace(0, 1)
-        df["charge_per_tenure_month"] = (total / tenure).fillna(0.0)
+        df["charge_per_tenure_month"] = total / tenure
         return df
 
     def _add_tech_support_flag(self, df: pd.DataFrame) -> pd.DataFrame:
