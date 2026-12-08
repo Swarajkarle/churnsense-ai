@@ -80,12 +80,13 @@ export interface MLModel {
 }
 
 export interface ModelMetric {
-  split: "train" | "test" | "validation";
+  split: "train" | "test" | "validation" | "cv";
   accuracy?: number;
   precision?: number;
   recall?: number;
   f1_score?: number;
   roc_auc?: number;
+  pr_auc?: number;
   confusion_matrix?: number[][];
   feature_importances?: Record<string, number>;
 }

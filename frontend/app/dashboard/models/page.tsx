@@ -86,6 +86,7 @@ export default function ModelsPage() {
         accuracy: testMetric?.accuracy ? +(testMetric.accuracy * 100).toFixed(1) : 0,
         f1: testMetric?.f1_score ? +(testMetric.f1_score * 100).toFixed(1) : 0,
         roc_auc: testMetric?.roc_auc ? +(testMetric.roc_auc * 100).toFixed(1) : 0,
+        pr_auc: testMetric?.pr_auc ? +(testMetric.pr_auc * 100).toFixed(1) : 0,
       };
     });
 
@@ -183,8 +184,11 @@ export default function ModelsPage() {
           {training ? "Training in Progress…" : "Start Training"}
         </button>
         <p className="text-xs text-slate-500 mt-2">
-          Training runs in the background. Results will appear in the table below.
-          Evaluation uses stratified train/test split — F1 and ROC-AUC are primary metrics for imbalanced datasets.
+          Training runs in the background (click Refresh if models take longer than 3s). The pipeline
+          holds out a stratified test split first, runs 5-fold stratified cross-validation inside the
+          training split (fitting preprocessing and balanced class weights per fold), and evaluates
+          the final model on the untouched held-out test split (ROC-AUC, PR-AUC, Precision, Recall,
+          and F1). The chart and table below show held-out test metrics.
         </p>
       </div>
 
@@ -207,6 +211,7 @@ export default function ModelsPage() {
               <Bar dataKey="accuracy" fill="#6366f1" radius={[4, 4, 0, 0]} name="Accuracy" />
               <Bar dataKey="f1" fill="#06b6d4" radius={[4, 4, 0, 0]} name="F1 Score" />
               <Bar dataKey="roc_auc" fill="#10b981" radius={[4, 4, 0, 0]} name="ROC-AUC" />
+              <Bar dataKey="pr_auc" fill="#f59e0b" radius={[4, 4, 0, 0]} name="PR-AUC" />
             </BarChart>
           </ResponsiveContainer>
         </div>
@@ -235,6 +240,7 @@ export default function ModelsPage() {
                 <th>Accuracy</th>
                 <th>F1 Score</th>
                 <th>ROC-AUC</th>
+                <th>PR-AUC</th>
                 <th>Created</th>
                 <th>Actions</th>
               </tr>
@@ -260,9 +266,10 @@ export default function ModelsPage() {
                         )}
                       </div>
                     </td>
-                    <td>{test?.accuracy ? `${(test.accuracy * 100).toFixed(1)}%` : "—"}</td>
-                    <td>{test?.f1_score ? `${(test.f1_score * 100).toFixed(1)}%` : "—"}</td>
-                    <td>{test?.roc_auc ? `${(test.roc_auc * 100).toFixed(1)}%` : "—"}</td>
+                    <td>{test?.accuracy != null ? `${(test.accuracy * 100).toFixed(1)}%` : "—"}</td>
+                    <td>{test?.f1_score != null ? `${(test.f1_score * 100).toFixed(1)}%` : "—"}</td>
+                    <td>{test?.roc_auc != null ? `${(test.roc_auc * 100).toFixed(1)}%` : "—"}</td>
+                    <td>{test?.pr_auc != null ? `${(test.pr_auc * 100).toFixed(1)}%` : "—"}</td>
                     <td className="text-xs text-slate-400">
                       {new Date(m.created_at).toLocaleDateString("en-IN")}
                     </td>
