@@ -239,3 +239,208 @@ def test_recommendations_all_have_rationale():
     )
     for rec in recs:
         assert rec.get("rationale"), f"Missing rationale in recommendation: {rec['title']}"
+
+
+# ── Leakage Prevention, Reproducibility & SHAP Tests ──────────────────────────
+
+def test_preprocessor_drops_identifier_columns():
+    """Identifier columns like customerID must be dropped and never one-hot encoded."""
+    df = make_sample_df(120)
+    pp = ChurnPreprocessor()
+    X, _ = pp.fit_transform(df, target_col="Churn")
+    assert X.shape[0] == 120
+    assert not any("customerid" in name.lower() for name in pp.feature_names_out)
+
+
+def test_preprocessor_no_test_leakage_and_missing_value_parity():
+    """
+    Fitting on training split must not leak test statistics, and inference missing
+    values must be imputed identically to training medians rather than 0.0.
+    """
+    train_df = pd.DataFrame({
+        "tenure": [10, 10, 10, 10, 10, 10],
+        "MonthlyCharges": [50.0, 50.0, 50.0, 50.0, 50.0, 50.0],
+        "TotalCharges": [500.0, 500.0, 500.0, 500.0, 500.0, 500.0],
+        "Contract": ["Month-to-month"] * 3 + ["Two year"] * 3,
+        "Churn": ["Yes", "Yes", "Yes", "No", "No", "No"],
+    })
+    pp = ChurnPreprocessor(config={"scale_numeric": "none"})
+    pp.fit_transform(train_df, target_col="Churn")
+
+    # Row with missing MonthlyCharges must match a row explicitly having training median 50.0
+    row_missing = pd.DataFrame({
+        "tenure": [10],
+        "MonthlyCharges": [np.nan],
+        "TotalCharges": [500.0],
+        "Contract": ["Month-to-month"],
+    })
+    row_median = pd.DataFrame({
+        "tenure": [10],
+        "MonthlyCharges": [50.0],
+        "TotalCharges": [500.0],
+        "Contract": ["Month-to-month"],
+    })
+    np.testing.assert_array_almost_equal(pp.transform(row_missing), pp.transform(row_median))
+
+
+def test_preprocessor_camelcase_snakecase_parity():
+    """CamelCase CSV schema and snake_case inference payloads must transform identically."""
+    df = make_sample_df(100)
+    pp = ChurnPreprocessor()
+    pp.fit_transform(df, target_col="Churn")
+
+    camel_row = pd.DataFrame([{
+        "tenure": 12,
+        "Contract": "Month-to-month",
+        "MonthlyCharges": 75.5,
+        "TotalCharges": 906.0,
+        "PaymentMethod": "Electronic check",
+        "SeniorCitizen": 1,
+        "Partner": "No",
+        "PhoneService": "Yes",
+        "PaperlessBilling": "Yes",
+        "gender": "Male",
+    }])
+    snake_row = pd.DataFrame([{
+        "tenure": 12,
+        "contract": "Month-to-month",
+        "monthly_charges": 75.5,
+        "total_charges": 906.0,
+        "payment_method": "Electronic check",
+        "senior_citizen": 1,
+        "partner": "No",
+        "phone_service": "Yes",
+        "paperless_billing": "Yes",
+        "gender": "Male",
+    }])
+    np.testing.assert_array_almost_equal(pp.transform(camel_row), pp.transform(snake_row))
+
+
+def test_training_reproducible_and_bundles_metadata(tmp_path):
+    """Training with identical seeds must produce reproducible metrics and complete bundle metadata."""
+    import joblib
+    from app.ml.training.trainer import ModelTrainer
+
+    df = make_sample_df(240)
+    csv_path = str(tmp_path / "data.csv")
+    df.to_csv(csv_path, index=False)
+
+    trainer = ModelTrainer()
+    r1 = trainer.train(
+        csv_path=csv_path,
+        target_col="Churn",
+        algorithm="logistic_regression",
+        random_state=123,
+        cv_folds=3,
+        output_dir=str(tmp_path / "run1"),
+    )
+    r2 = trainer.train(
+        csv_path=csv_path,
+        target_col="Churn",
+        algorithm="logistic_regression",
+        random_state=123,
+        cv_folds=3,
+        output_dir=str(tmp_path / "run2"),
+    )
+
+    assert r1["cv_metrics"] == r2["cv_metrics"]
+    assert r1["metrics"] == r2["metrics"]
+
+    test_m = next(m for m in r1["metrics"] if m["split"] == "test")
+    for metric_key in ("roc_auc", "pr_auc", "precision", "recall", "f1_score"):
+        assert test_m[metric_key] is not None
+        assert r1["cv_metrics"][metric_key] is not None
+
+    bundle = joblib.load(r1["artifact_path"])
+    assert {"pipeline", "preprocessor", "model", "background_data", "metadata"} <= set(bundle.keys())
+    meta = bundle["metadata"]
+    assert meta["seed"] == 123
+    assert len(meta["dataset_sha256"]) == 64
+    assert "scikit_learn" in meta["library_versions"]
+    assert "cv" in meta["metrics"] and "test" in meta["metrics"]
+
+
+def test_training_imbalance_smote_and_benchmark_cv_selection(tmp_path):
+    """Benchmarking must evaluate CV + held-out test and select strictly via CV."""
+    from app.ml.training.trainer import ModelTrainer
+
+    df = make_sample_df(200)
+    csv_path = str(tmp_path / "bench.csv")
+    df.to_csv(csv_path, index=False)
+
+    trainer = ModelTrainer()
+    smote_res = trainer.train(
+        csv_path=csv_path,
+        target_col="Churn",
+        algorithm="logistic_regression",
+        preprocessing_config={"handle_imbalance": "smote", "scale_numeric": "minmax"},
+        cv_folds=3,
+        output_dir=str(tmp_path / "smote"),
+    )
+    assert smote_res["cv_metrics"]["roc_auc"] is not None
+
+    bench = trainer.benchmark(
+        csv_path=csv_path,
+        target_col="Churn",
+        algorithms=["logistic_regression", "decision_tree"],
+        cv_folds=3,
+        output_dir=str(tmp_path / "bench"),
+    )
+    assert bench["selected_algorithm"] in ("logistic_regression", "decision_tree")
+    assert "cv." in bench["selection_basis"]
+    expected_winner = max(
+        bench["results"].items(),
+        key=lambda item: (
+            item[1]["cv_metrics"]["roc_auc"] or 0.0,
+            item[1]["cv_metrics"]["pr_auc"] or 0.0,
+            item[1]["cv_metrics"]["f1_score"] or 0.0,
+        ),
+    )[0]
+    assert bench["selected_algorithm"] == expected_winner
+
+
+def test_shap_explainer_with_real_training_background(tmp_path):
+    """SHAP LinearExplainer and TreeExplainer must use real training background data."""
+    import joblib
+    from app.ml.evaluation.explainer import ExplainabilityService
+    from app.ml.training.trainer import ModelTrainer
+
+    df = make_sample_df(200)
+    csv_path = str(tmp_path / "shap.csv")
+    df.to_csv(csv_path, index=False)
+
+    trainer = ModelTrainer()
+    explainer = ExplainabilityService()
+    sample = df.drop(columns=["Churn"]).iloc[[0]]
+
+    for algo in ("logistic_regression", "random_forest"):
+        res = trainer.train(
+            csv_path=csv_path,
+            target_col="Churn",
+            algorithm=algo,
+            cv_folds=3,
+            output_dir=str(tmp_path / algo),
+        )
+        bundle = joblib.load(res["artifact_path"])
+        X = bundle["preprocessor"].transform(sample)
+        exp = explainer.explain(
+            bundle["model"],
+            X,
+            bundle["preprocessor"].feature_names_out,
+            background_data=bundle["background_data"],
+        )
+        assert exp["explanation_method"] == "shap"
+        assert any(abs(v) > 1e-9 for v in exp["shap_values"].values())
+
+    # Without background data, linear model should fall back cleanly rather than return all zeros
+    lr_bundle = joblib.load(
+        next((tmp_path / "logistic_regression").glob("model_*.joblib"))
+    )
+    X_lr = lr_bundle["preprocessor"].transform(sample)
+    fallback_exp = explainer.explain(
+        lr_bundle["model"],
+        X_lr,
+        lr_bundle["preprocessor"].feature_names_out,
+        background_data=None,
+    )
+    assert fallback_exp["explanation_method"] == "feature_importance"

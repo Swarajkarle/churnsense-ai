@@ -13,16 +13,20 @@ import pytest
 import pytest_asyncio
 from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+from sqlalchemy.pool import NullPool
 
 from app.core.database import Base, get_db
 from app.core.security import create_access_token, hash_password
 from app.main import app
 from app.models.orm import Organization, User
 
-# Use SQLite for testing (in-memory, no PostgreSQL required)
-TEST_DATABASE_URL = "sqlite+aiosqlite:///./test_churnsense.db"
+# Default to local SQLite for zero-dependency runs; override with TEST_DATABASE_URL
+# (e.g. postgresql+asyncpg://...) in CI or PostgreSQL integration runs.
+TEST_DATABASE_URL = os.environ.get(
+    "TEST_DATABASE_URL", "sqlite+aiosqlite:///./test_churnsense.db"
+)
 
-test_engine = create_async_engine(TEST_DATABASE_URL, echo=False)
+test_engine = create_async_engine(TEST_DATABASE_URL, echo=False, poolclass=NullPool)
 TestSessionFactory = async_sessionmaker(test_engine, class_=AsyncSession, expire_on_commit=False)
 
 
