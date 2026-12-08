@@ -72,16 +72,22 @@ class ExplainabilityService:
         feature_names: List[str],
         background_data: Optional[np.ndarray],
     ) -> Dict[str, Any]:
-        """SHAP-based explanation for a supported model type."""
+        """SHAP-based explanation for a supported model type using real training background."""
         model_type = type(model).__name__.lower()
+        bg_sample = background_data[:100] if background_data is not None and len(background_data) > 0 else None
 
         if any(t in model_type for t in ("forest", "tree", "gradient", "xgb")):
-            explainer = shap.TreeExplainer(model)
-            shap_values = explainer.shap_values(X_instance)
-            if hasattr(explainer.expected_value, "__len__"):
-                base_value = float(explainer.expected_value[1] if len(explainer.expected_value) > 1 else explainer.expected_value[0])
+            if bg_sample is not None:
+                try:
+                    explainer = shap.TreeExplainer(model, data=bg_sample)
+                except Exception:
+                    explainer = shap.TreeExplainer(model)
             else:
-                base_value = float(explainer.expected_value)
+                explainer = shap.TreeExplainer(model)
+
+            shap_values = explainer.shap_values(X_instance)
+            exp_vals = np.asarray(explainer.expected_value).reshape(-1)
+            base_value = float(exp_vals[1] if len(exp_vals) > 1 else exp_vals[0])
 
             # For binary classifiers, TreeExplainer returns 3D array (1, n_features, 2) or list [class0, class1]
             if isinstance(shap_values, np.ndarray) and shap_values.ndim == 3 and shap_values.shape[2] == 2:
@@ -92,21 +98,24 @@ class ExplainabilityService:
                 sv = shap_values[0] if shap_values.ndim > 1 else shap_values
 
         elif "logistic" in model_type or "linear" in model_type:
-            if background_data is not None:
-                bg = shap.maskers.Independent(background_data[:100])
-            else:
-                bg = shap.maskers.Independent(X_instance)
+            if bg_sample is None:
+                logger.warning("LinearExplainer requires training background_data; using fallback")
+                return self._feature_importance_fallback(model, X_instance, feature_names)
+            bg = shap.maskers.Independent(bg_sample)
             explainer = shap.LinearExplainer(model, masker=bg)
             shap_values = explainer.shap_values(X_instance)
-            base_value = float(explainer.expected_value)
+            exp_vals = np.asarray(explainer.expected_value).reshape(-1)
+            base_value = float(exp_vals[0])
             sv = shap_values[0] if shap_values.ndim > 1 else shap_values
 
         else:
-            # Universal fallback: KernelExplainer (slower)
-            bg = background_data[:50] if background_data is not None else X_instance
-            explainer = shap.KernelExplainer(model.predict_proba, bg)
+            if bg_sample is None:
+                logger.warning("KernelExplainer requires training background_data; using fallback")
+                return self._feature_importance_fallback(model, X_instance, feature_names)
+            explainer = shap.KernelExplainer(model.predict_proba, bg_sample[:50])
             shap_values = explainer.shap_values(X_instance, nsamples=100)
-            base_value = float(explainer.expected_value[1])
+            exp_vals = np.asarray(explainer.expected_value).reshape(-1)
+            base_value = float(exp_vals[1] if len(exp_vals) > 1 else exp_vals[0])
             sv = shap_values[1][0] if isinstance(shap_values, list) else shap_values[0]
 
         return self._build_explanation(sv, X_instance[0], feature_names, base_value, method="shap")
