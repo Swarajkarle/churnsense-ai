@@ -444,3 +444,89 @@ def test_shap_explainer_with_real_training_background(tmp_path):
         background_data=None,
     )
     assert fallback_exp["explanation_method"] == "feature_importance"
+
+
+def test_shap_displays_original_unscaled_values_across_feature_types(tmp_path):
+    """
+    SHAP attributions must be computed on scaled features, while displayed factor
+    values and descriptions must show original unscaled numeric, categorical,
+    and derived feature values.
+    """
+    import joblib
+    from app.ml.evaluation.explainer import ExplainabilityService
+    from app.ml.training.trainer import ModelTrainer
+
+    df = make_sample_df(200)
+    csv_path = str(tmp_path / "display.csv")
+    df.to_csv(csv_path, index=False)
+
+    trainer = ModelTrainer()
+    res = trainer.train(
+        csv_path=csv_path,
+        target_col="Churn",
+        algorithm="logistic_regression",
+        preprocessing_config={"scale_numeric": "standard", "handle_imbalance": "class_weight"},
+        cv_folds=3,
+        output_dir=str(tmp_path / "models"),
+    )
+    bundle = joblib.load(res["artifact_path"])
+    pp = bundle["preprocessor"]
+    explainer = ExplainabilityService()
+
+    sample = pd.DataFrame([{
+        "tenure": 12,
+        "Contract": "Month-to-month",
+        "MonthlyCharges": 70.5,
+        "TotalCharges": 846.0,
+        "PaymentMethod": "Electronic check",
+        "SeniorCitizen": 0,
+        "Partner": "No",
+        "PhoneService": "Yes",
+        "PaperlessBilling": "Yes",
+        "gender": "Female",
+    }])
+    X = pp.transform(sample)
+    display_values = pp.get_display_feature_values(sample)
+
+    # Numeric, derived, and categorical display values must be unscaled/original
+    assert display_values["tenure"] == 12
+    assert display_values["MonthlyCharges"] == 70.5
+    assert display_values["TotalCharges"] == 846.0
+    assert display_values["is_month_to_month"] == 1
+    assert display_values["is_senior_citizen"] == 0
+    assert display_values["service_count"] == 1
+    assert display_values["charge_per_tenure_month"] == 70.5
+    assert abs(display_values["monthly_to_total_ratio"] - (70.5 / 846.0)) < 1e-3
+    assert display_values["Contract_Month-to-month"]["actual"] == "Month-to-month"
+    assert display_values["Contract_Month-to-month"]["is_match"] is True
+    assert display_values["tenure_group_new"]["actual"] == "new"
+    assert display_values["tenure_group_new"]["is_match"] is True
+
+    exp_raw = explainer.explain(
+        bundle["model"], X, pp.feature_names_out, background_data=bundle["background_data"]
+    )
+    exp_disp = explainer.explain(
+        bundle["model"],
+        X,
+        pp.feature_names_out,
+        background_data=bundle["background_data"],
+        display_values=display_values,
+    )
+
+    # SHAP math must remain identical
+    assert exp_disp["shap_values"] == exp_raw["shap_values"]
+    assert exp_disp["base_value"] == exp_raw["base_value"]
+
+    all_factors = exp_disp["top_risk_factors"] + exp_disp["top_protective_factors"]
+    by_feat = {f["feature"]: f for f in all_factors}
+    if "tenure" in by_feat:
+        assert by_feat["tenure"]["value"] == 12
+        assert "12 months" in by_feat["tenure"]["description"]
+    if "MonthlyCharges" in by_feat:
+        assert by_feat["MonthlyCharges"]["value"] == 70.5
+        assert "70.50" in by_feat["MonthlyCharges"]["description"]
+    for feat, f in by_feat.items():
+        if isinstance(display_values.get(feat), dict):
+            assert f["value"] == display_values[feat]["actual"]
+        elif feat in display_values:
+            assert f["value"] == display_values[feat]

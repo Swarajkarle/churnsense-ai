@@ -129,11 +129,20 @@ class PredictionService:
         db.add(prediction)
         await db.flush()
 
-        # 6. SHAP explanation (using real training background data) & recommendations
+        # 6. SHAP explanation (using real training background data + original display values)
         try:
             feature_names = getattr(preprocessor, "feature_names_out", None) or list(features.keys())
+            display_values = (
+                preprocessor.get_display_feature_values(df)
+                if hasattr(preprocessor, "get_display_feature_values")
+                else None
+            )
             exp_data = self._explainer.explain(
-                sklearn_model, X, feature_names, background_data=background_data
+                sklearn_model,
+                X,
+                feature_names,
+                background_data=background_data,
+                display_values=display_values,
             )
 
             explanation = PredictionExplanation(

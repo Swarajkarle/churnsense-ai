@@ -150,6 +150,17 @@ async def test_predict_individual_and_bulk_success(
     assert pred_data["risk_level"] in ("low", "medium", "high", "critical")
     assert pred_data["explanation"] is not None
     assert pred_data["explanation"]["explanation_method"] == "shap"
+    factors = (
+        pred_data["explanation"]["top_risk_factors"]
+        + pred_data["explanation"]["top_protective_factors"]
+    )
+    by_feat = {f["feature"]: f for f in factors}
+    if "tenure" in by_feat:
+        assert by_feat["tenure"]["value"] == 3
+        assert "3 months" in by_feat["tenure"]["description"]
+    if "MonthlyCharges" in by_feat:
+        assert by_feat["MonthlyCharges"]["value"] == 92.5
+        assert "92.50" in by_feat["MonthlyCharges"]["description"]
     assert isinstance(pred_data["recommendations"], list)
 
     # Bulk CSV prediction

@@ -44,6 +44,7 @@ class ExplainabilityService:
         X_instance: np.ndarray,
         feature_names: List[str],
         background_data: Optional[np.ndarray] = None,
+        display_values: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
         """
         Compute SHAP values for a single prediction instance.
@@ -52,19 +53,26 @@ class ExplainabilityService:
             model:          Fitted sklearn/XGBoost estimator
             X_instance:     Shape (1, n_features) — the single input to explain
             feature_names:  Names corresponding to columns in X_instance
-            background_data: Optional sample of training data for KernelExplainer
+            background_data: Optional sample of training data for explainers
+            display_values: Optional unscaled/original feature values keyed by feature name
 
         Returns:
             dict with shap_values, top_risk_factors, top_protective_factors, base_value
         """
         if not _SHAP_AVAILABLE:
-            return self._feature_importance_fallback(model, X_instance, feature_names)
+            return self._feature_importance_fallback(
+                model, X_instance, feature_names, display_values=display_values
+            )
 
         try:
-            return self._shap_explain(model, X_instance, feature_names, background_data)
+            return self._shap_explain(
+                model, X_instance, feature_names, background_data, display_values=display_values
+            )
         except Exception as e:
             logger.warning("SHAP explanation failed (%s), using fallback", str(e))
-            return self._feature_importance_fallback(model, X_instance, feature_names)
+            return self._feature_importance_fallback(
+                model, X_instance, feature_names, display_values=display_values
+            )
 
     def _shap_explain(
         self,
@@ -72,6 +80,7 @@ class ExplainabilityService:
         X_instance: np.ndarray,
         feature_names: List[str],
         background_data: Optional[np.ndarray],
+        display_values: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
         """SHAP-based explanation for a supported model type using real training background."""
         model_type = type(model).__name__.lower()
@@ -101,7 +110,9 @@ class ExplainabilityService:
         elif "logistic" in model_type or "linear" in model_type:
             if bg_sample is None:
                 logger.warning("LinearExplainer requires training background_data; using fallback")
-                return self._feature_importance_fallback(model, X_instance, feature_names)
+                return self._feature_importance_fallback(
+                    model, X_instance, feature_names, display_values=display_values
+                )
             bg = shap.maskers.Independent(bg_sample)
             explainer = shap.LinearExplainer(model, masker=bg)
             shap_values = explainer.shap_values(X_instance)
@@ -112,20 +123,30 @@ class ExplainabilityService:
         else:
             if bg_sample is None:
                 logger.warning("KernelExplainer requires training background_data; using fallback")
-                return self._feature_importance_fallback(model, X_instance, feature_names)
+                return self._feature_importance_fallback(
+                    model, X_instance, feature_names, display_values=display_values
+                )
             explainer = shap.KernelExplainer(model.predict_proba, bg_sample[:50])
             shap_values = explainer.shap_values(X_instance, nsamples=100)
             exp_vals = np.asarray(explainer.expected_value).reshape(-1)
             base_value = float(exp_vals[1] if len(exp_vals) > 1 else exp_vals[0])
             sv = shap_values[1][0] if isinstance(shap_values, list) else shap_values[0]
 
-        return self._build_explanation(sv, X_instance[0], feature_names, base_value, method="shap")
+        return self._build_explanation(
+            sv,
+            X_instance[0],
+            feature_names,
+            base_value,
+            method="shap",
+            display_values=display_values,
+        )
 
     def _feature_importance_fallback(
         self,
         model: Any,
         X_instance: np.ndarray,
         feature_names: List[str],
+        display_values: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
         """
         When SHAP is unavailable, use feature importances as a coarse approximation.
@@ -141,7 +162,14 @@ class ExplainabilityService:
 
         instance_vals = X_instance[0]
         approx_sv = fi * np.sign(instance_vals - instance_vals.mean())
-        return self._build_explanation(approx_sv, instance_vals, feature_names, base_value=0.0, method="feature_importance")
+        return self._build_explanation(
+            approx_sv,
+            instance_vals,
+            feature_names,
+            base_value=0.0,
+            method="feature_importance",
+            display_values=display_values,
+        )
 
     def _build_explanation(
         self,
@@ -150,8 +178,9 @@ class ExplainabilityService:
         feature_names: List[str],
         base_value: float,
         method: str = "shap",
+        display_values: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
-        """Format SHAP values into risk/protective factor lists."""
+        """Format SHAP values into risk/protective factor lists using original display values."""
         min_len = min(len(shap_values), len(feature_values), len(feature_names))
         sv = shap_values[:min_len]
         fv = feature_values[:min_len]
@@ -170,14 +199,24 @@ class ExplainabilityService:
 
         for feat, sv_val in sorted_items[:12]:
             idx = fn.index(feat) if feat in fn else 0
-            raw_num = float(fv[idx]) if idx < len(fv) else 0.0
-            raw_val = raw_num if math.isfinite(raw_num) else 0.0
-            direction = "positive" if sv_val > 0 else "negative"
-            description = _human_readable_description(feat, raw_val, sv_val)
+            if display_values and feat in display_values:
+                disp = display_values[feat]
+                if isinstance(disp, dict):
+                    shown_value: Any = disp.get("actual")
+                    description = _human_readable_description(feat, disp, sv_val)
+                else:
+                    num = float(disp)
+                    shown_value = int(num) if num.is_integer() else round(num, 4)
+                    description = _human_readable_description(feat, shown_value, sv_val)
+            else:
+                raw_num = float(fv[idx]) if idx < len(fv) else 0.0
+                shown_value = round(raw_num if math.isfinite(raw_num) else 0.0, 4)
+                description = _human_readable_description(feat, shown_value, sv_val)
 
+            direction = "positive" if sv_val > 0 else "negative"
             factor = PredictionFactorSchema(
                 feature=feat,
-                value=round(raw_val, 4),
+                value=shown_value,
                 shap_value=round(sv_val, 6),
                 direction=direction,
                 description=description,
@@ -198,17 +237,38 @@ class ExplainabilityService:
         }
 
 
-def _human_readable_description(feature: str, value: float, shap_value: float) -> str:
+def _human_readable_description(feature: str, value: Any, shap_value: float) -> str:
     """Generate a brief human-readable description of a feature contribution."""
-    feature_descriptions = {
-        "is_month_to_month": "Month-to-month contract (high churn flexibility)",
-        "tenure": f"Customer tenure: {value:.0f} months",
-        "monthly_charges": f"Monthly charges: ₹{value:.2f}",
-        "total_charges": f"Total lifetime charges: ₹{value:.2f}",
-        "service_count": f"Number of subscribed services: {value:.0f}",
-        "monthly_to_total_ratio": f"Monthly-to-total charge ratio: {value:.3f}",
-        "charge_per_tenure_month": f"Average monthly spend: ₹{value:.2f}",
-    }
     direction_word = "increases" if shap_value > 0 else "decreases"
-    base = feature_descriptions.get(feature, f"{feature}: {value:.3f}")
+
+    if isinstance(value, dict) and "column" in value:
+        col = value["column"]
+        cat = value["category"]
+        actual = value["actual"]
+        if value.get("is_match"):
+            return f"{col}: {actual} — {direction_word} churn probability"
+        return f"{col}: {actual} (not {cat}) — {direction_word} churn probability"
+
+    num = float(value)
+    norm_key = feature.lower().replace("_", "")
+    if norm_key == "ismonthtomonth":
+        base = "Month-to-month contract" if num >= 0.5 else "Non-month-to-month contract"
+    elif norm_key == "hastechsupport":
+        base = "Has tech support: Yes" if num >= 0.5 else "Has tech support: No"
+    elif norm_key in ("isseniorcitizen", "seniorcitizen"):
+        base = "Senior citizen: Yes" if num >= 0.5 else "Senior citizen: No"
+    elif norm_key == "tenure":
+        base = f"Customer tenure: {num:.0f} months"
+    elif norm_key == "monthlycharges":
+        base = f"Monthly charges: ₹{num:.2f}"
+    elif norm_key == "totalcharges":
+        base = f"Total lifetime charges: ₹{num:.2f}"
+    elif norm_key == "servicecount":
+        base = f"Number of subscribed services: {num:.0f}"
+    elif norm_key == "monthlytototalratio":
+        base = f"Monthly-to-total charge ratio: {num:.3f}"
+    elif norm_key == "chargepertenuremonth":
+        base = f"Average monthly spend: ₹{num:.2f}"
+    else:
+        base = f"{feature}: {num:g}" if num.is_integer() else f"{feature}: {num:.3f}"
     return f"{base} — {direction_word} churn probability"

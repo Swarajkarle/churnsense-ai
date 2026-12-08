@@ -155,6 +155,51 @@ class ChurnPreprocessor(BaseEstimator, TransformerMixin):
         df_aligned = self._align_types_preserving_missing(df_fe)
         return self.column_transformer.transform(df_aligned)
 
+    def get_display_feature_values(self, df: pd.DataFrame) -> Dict[str, Any]:
+        """
+        Return original (unscaled, pre-OHE) feature values mapped to each output
+        feature name in `feature_names_out` for human-readable SHAP explanations.
+        """
+        if not self._is_fitted or self.column_transformer is None or len(df) == 0:
+            return {}
+
+        df_clean = self._drop_identifier_columns(df)
+        df_clean = self._normalize_input_columns(df_clean)
+        df_fe = self.feature_engineer.transform(df_clean)
+        df_aligned = self._align_types_preserving_missing(df_fe)
+
+        display_values: Dict[str, Any] = {}
+        for name, transformer, cols in self.column_transformer.transformers_:
+            if name == "numeric":
+                imputer = transformer.named_steps["imputer"]
+                stats = getattr(imputer, "statistics_", None)
+                for idx, col in enumerate(cols):
+                    val = df_aligned[col].iloc[0]
+                    if pd.isna(val) and stats is not None and idx < len(stats):
+                        val = stats[idx]
+                    if pd.notna(val):
+                        fval = float(val)
+                        display_values[col] = int(fval) if fval.is_integer() else round(fval, 4)
+            elif name == "categorical":
+                imputer = transformer.named_steps["imputer"]
+                ohe = transformer.named_steps["encoder"]
+                stats = getattr(imputer, "statistics_", None)
+                for idx, col in enumerate(cols):
+                    actual = df_aligned[col].iloc[0]
+                    if pd.isna(actual) and stats is not None and idx < len(stats):
+                        actual = stats[idx]
+                    actual_str = str(actual) if pd.notna(actual) else "Unknown"
+                    for cat in ohe.categories_[idx]:
+                        cat_str = str(cat)
+                        out_name = f"{col}_{cat_str}"
+                        display_values[out_name] = {
+                            "column": col,
+                            "category": cat_str,
+                            "actual": actual_str,
+                            "is_match": actual_str == cat_str,
+                        }
+        return display_values
+
     def _normalize_input_columns(self, df: pd.DataFrame) -> pd.DataFrame:
         """
         Match incoming inference column names (including snake_case vs CamelCase)
