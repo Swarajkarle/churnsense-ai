@@ -93,10 +93,12 @@ class TrainingService:
                         )
 
                         # Persist model record
+                        if not organization_id:
+                            raise ValueError("organization_id is required to save trained models")
                         model_name = f"{algorithm.replace('_', ' ').title()} v{str(uuid.uuid4())[:8]}"
                         ml_model = MLModel(
                             id=result_data["model_id"],
-                            organization_id=organization_id or "00000000-0000-0000-0000-000000000000",
+                            organization_id=organization_id,
                             name=model_name,
                             algorithm=algorithm,
                             version="1.0.0",

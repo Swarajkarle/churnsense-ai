@@ -178,6 +178,12 @@ async def get_prediction(
 
 async def _resolve_model(model_id: Optional[str], current_user: User, db: AsyncSession) -> MLModel:
     """Resolve the model to use: explicit ID, active model, or latest deployed model."""
+    if not current_user.organization_id:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="No active model found. Train and activate a model first.",
+        )
+
     if model_id:
         result = await db.execute(
             select(MLModel)

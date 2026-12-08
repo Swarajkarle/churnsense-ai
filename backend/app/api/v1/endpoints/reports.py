@@ -28,6 +28,11 @@ async def generate_report(
     db: AsyncSession = Depends(get_db),
 ):
     """Generate a new analytics report."""
+    if not current_user.organization_id:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Organization membership is required to generate reports",
+        )
     service = ReportService()
     report = await service.generate(payload, current_user, db)
     return report
@@ -39,6 +44,8 @@ async def list_reports(
     db: AsyncSession = Depends(get_db),
 ):
     """List all reports for the organization."""
+    if not current_user.organization_id:
+        return []
     result = await db.execute(
         select(Report)
         .where(Report.organization_id == current_user.organization_id)
@@ -56,6 +63,6 @@ async def get_report(
     """Get a specific report by ID."""
     result = await db.execute(select(Report).where(Report.id == report_id))
     report = result.scalar_one_or_none()
-    if not report or report.organization_id != current_user.organization_id:
+    if not report or not current_user.organization_id or report.organization_id != current_user.organization_id:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Report not found")
     return report

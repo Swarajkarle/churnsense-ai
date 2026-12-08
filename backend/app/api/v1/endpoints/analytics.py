@@ -30,7 +30,9 @@ async def get_overview(
 ):
     """Return top-level KPIs for the executive dashboard."""
     service = AnalyticsService()
-    return await service.get_overview(current_user.organization_id, db)
+    return await service.get_overview(
+        current_user.organization_id, db, user_id=str(current_user.id)
+    )
 
 
 @router.get("/churn", response_model=List[ChurnTrendPoint])
@@ -40,7 +42,9 @@ async def get_churn_trend(
 ):
     """Return churn trend data by time period."""
     service = AnalyticsService()
-    return await service.get_churn_trend(current_user.organization_id, db)
+    return await service.get_churn_trend(
+        current_user.organization_id, db, user_id=str(current_user.id)
+    )
 
 
 @router.get("/segments", response_model=SegmentAnalyticsResponse)
@@ -50,4 +54,6 @@ async def get_segments(
 ):
     """Return churn breakdown by customer segments."""
     service = AnalyticsService()
-    return await service.get_segment_analytics(current_user.organization_id, db)
+    return await service.get_segment_analytics(
+        current_user.organization_id, db, user_id=str(current_user.id)
+    )

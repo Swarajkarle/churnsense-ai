@@ -38,6 +38,11 @@ async def train_models(
     db: AsyncSession = Depends(get_db),
 ):
     """Initiate model training as a background task."""
+    if not current_user.organization_id:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Organization membership is required to train models",
+        )
     service = TrainingService()
     run_id = await service.start_training(payload, current_user, db)
     background_tasks.add_task(service.run_training_pipeline, run_id, payload, current_user.organization_id)
@@ -50,6 +55,8 @@ async def list_models(
     db: AsyncSession = Depends(get_db),
 ):
     """List all trained models for the organization."""
+    if not current_user.organization_id:
+        return []
     result = await db.execute(
         select(MLModel)
         .options(selectinload(MLModel.metrics))
@@ -125,6 +132,6 @@ async def _get_model_or_404(model_id: str, current_user: User, db: AsyncSession)
     model = result.scalar_one_or_none()
     if not model:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Model not found")
-    if model.organization_id != current_user.organization_id:
+    if not current_user.organization_id or model.organization_id != current_user.organization_id:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied")
     return model

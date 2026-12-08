@@ -23,24 +23,29 @@ from app.schemas.schemas import (
 logger = get_logger(__name__)
 
 
-def _org_prediction_filter(organization_id: Optional[str]):
-    """Restrict Prediction queries to records belonging to organization_id."""
-    if not organization_id:
-        return Prediction.id.is_(None)
-    return or_(
-        MLModel.organization_id == organization_id,
-        User.organization_id == organization_id,
-    )
+def _org_prediction_filter(organization_id: Optional[str], user_id: Optional[str] = None):
+    """Restrict Prediction queries to organization_id, or to user_id when org-less."""
+    if organization_id:
+        return or_(
+            MLModel.organization_id == organization_id,
+            User.organization_id == organization_id,
+        )
+    if user_id:
+        return Prediction.created_by == str(user_id)
+    return Prediction.id.is_(None)
 
 
 class AnalyticsService:
     """Computes analytics KPIs from database records."""
 
     async def get_overview(
-        self, organization_id: Optional[str], db: AsyncSession
+        self,
+        organization_id: Optional[str],
+        db: AsyncSession,
+        user_id: Optional[str] = None,
     ) -> OverviewAnalyticsResponse:
-        """Compute executive dashboard KPIs scoped to the caller's organization."""
-        if not organization_id:
+        """Compute executive dashboard KPIs scoped to the caller's organization or user."""
+        if not organization_id and not user_id:
             return OverviewAnalyticsResponse(
                 total_customers=0,
                 customers_at_risk=0,
@@ -55,16 +60,19 @@ class AnalyticsService:
                 active_model_name=None,
             )
 
-        org_filter = _org_prediction_filter(organization_id)
+        org_filter = _org_prediction_filter(organization_id, user_id)
 
-        # Customer counts
-        total_customers = await db.scalar(
-            select(func.count()).select_from(Customer).where(
-                Customer.organization_id == organization_id
-            )
-        ) or 0
+        # Customer counts (only when scoped to an organization)
+        if organization_id:
+            total_customers = await db.scalar(
+                select(func.count()).select_from(Customer).where(
+                    Customer.organization_id == organization_id
+                )
+            ) or 0
+        else:
+            total_customers = 0
 
-        # Organization-scoped predictions
+        # Organization- or user-scoped predictions
         at_risk = await db.scalar(
             select(func.count(Prediction.id))
             .select_from(Prediction)
@@ -90,14 +98,16 @@ class AnalyticsService:
         )
         avg_prob = float(avg_prob_result.scalar() or 0.0)
 
-        # Active model metrics
-        model_result = await db.execute(
-            select(MLModel).where(
-                MLModel.organization_id == organization_id,
-                MLModel.is_active == True,
+        # Active model metrics (only when scoped to an organization)
+        active_model = None
+        if organization_id:
+            model_result = await db.execute(
+                select(MLModel).where(
+                    MLModel.organization_id == organization_id,
+                    MLModel.is_active == True,
+                )
             )
-        )
-        active_model = model_result.scalar_one_or_none()
+            active_model = model_result.scalar_one_or_none()
 
         model_name = None
         accuracy = precision = recall = f1 = roc_auc = None
@@ -133,13 +143,16 @@ class AnalyticsService:
         )
 
     async def get_churn_trend(
-        self, organization_id: Optional[str], db: AsyncSession
+        self,
+        organization_id: Optional[str],
+        db: AsyncSession,
+        user_id: Optional[str] = None,
     ) -> List[ChurnTrendPoint]:
-        """Return monthly churn trend from organization-scoped prediction history."""
-        if not organization_id:
+        """Return monthly churn trend from organization- or user-scoped prediction history."""
+        if not organization_id and not user_id:
             return []
 
-        org_filter = _org_prediction_filter(organization_id)
+        org_filter = _org_prediction_filter(organization_id, user_id)
         result = await db.execute(
             select(Prediction.created_at, Prediction.churn_prediction)
             .select_from(Prediction)
@@ -171,10 +184,13 @@ class AnalyticsService:
         return trend
 
     async def get_segment_analytics(
-        self, organization_id: Optional[str], db: AsyncSession
+        self,
+        organization_id: Optional[str],
+        db: AsyncSession,
+        user_id: Optional[str] = None,
     ) -> SegmentAnalyticsResponse:
-        """Return churn breakdown by customer segments scoped to the caller's organization."""
-        if not organization_id:
+        """Return churn breakdown by customer segments scoped to organization or user."""
+        if not organization_id and not user_id:
             return SegmentAnalyticsResponse(
                 by_contract=[],
                 by_tenure_group=[],
@@ -182,49 +198,53 @@ class AnalyticsService:
                 risk_distribution=[],
             )
 
-        org_filter = _org_prediction_filter(organization_id)
+        org_filter = _org_prediction_filter(organization_id, user_id)
 
-        # By contract type
-        contract_result = await db.execute(
-            select(
-                Customer.contract_type,
-                func.count().label("total"),
-                func.sum(case((Customer.churn_label == True, 1), else_=0)).label("churned"),
+        if organization_id:
+            # By contract type
+            contract_result = await db.execute(
+                select(
+                    Customer.contract_type,
+                    func.count().label("total"),
+                    func.sum(case((Customer.churn_label == True, 1), else_=0)).label("churned"),
+                )
+                .where(Customer.organization_id == organization_id)
+                .group_by(Customer.contract_type)
             )
-            .where(Customer.organization_id == organization_id)
-            .group_by(Customer.contract_type)
-        )
-        by_contract = [
-            {
-                "contract_type": r.contract_type or "Unknown",
-                "total": r.total,
-                "churned": int(r.churned or 0),
-                "churn_rate": round(int(r.churned or 0) / max(r.total, 1), 4),
-            }
-            for r in contract_result.all()
-        ]
+            by_contract = [
+                {
+                    "contract_type": r.contract_type or "Unknown",
+                    "total": r.total,
+                    "churned": int(r.churned or 0),
+                    "churn_rate": round(int(r.churned or 0) / max(r.total, 1), 4),
+                }
+                for r in contract_result.all()
+            ]
 
-        # By payment method
-        payment_result = await db.execute(
-            select(
-                Customer.payment_method,
-                func.count().label("total"),
-                func.sum(case((Customer.churn_label == True, 1), else_=0)).label("churned"),
+            # By payment method
+            payment_result = await db.execute(
+                select(
+                    Customer.payment_method,
+                    func.count().label("total"),
+                    func.sum(case((Customer.churn_label == True, 1), else_=0)).label("churned"),
+                )
+                .where(Customer.organization_id == organization_id)
+                .group_by(Customer.payment_method)
             )
-            .where(Customer.organization_id == organization_id)
-            .group_by(Customer.payment_method)
-        )
-        by_payment = [
-            {
-                "payment_method": r.payment_method or "Unknown",
-                "total": r.total,
-                "churned": int(r.churned or 0),
-                "churn_rate": round(int(r.churned or 0) / max(r.total, 1), 4),
-            }
-            for r in payment_result.all()
-        ]
+            by_payment = [
+                {
+                    "payment_method": r.payment_method or "Unknown",
+                    "total": r.total,
+                    "churned": int(r.churned or 0),
+                    "churn_rate": round(int(r.churned or 0) / max(r.total, 1), 4),
+                }
+                for r in payment_result.all()
+            ]
+        else:
+            by_contract = []
+            by_payment = []
 
-        # Risk distribution from organization-scoped predictions
+        # Risk distribution from organization- or user-scoped predictions
         risk_result = await db.execute(
             select(
                 Prediction.risk_level,

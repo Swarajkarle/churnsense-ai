@@ -96,3 +96,92 @@ async def test_analytics_isolated_by_organization(
     assert seg_b.json()["by_contract"] == []
     assert seg_b.json()["by_payment_method"] == []
     assert seg_b.json()["risk_distribution"] == []
+
+
+@pytest.mark.asyncio
+async def test_users_without_organization_cannot_see_each_others_data(
+    client: AsyncClient,
+    db_session: AsyncSession,
+):
+    """Two users with organization_id=None must be strictly isolated across all endpoints and analytics."""
+    # Register two users without organization_name -> organization_id is None for both
+    reg_a = await client.post("/api/v1/auth/register", json={
+        "email": "noorg_a@churnsense.ai",
+        "password": "UserAPass1",
+        "full_name": "No Org User A",
+    })
+    reg_b = await client.post("/api/v1/auth/register", json={
+        "email": "noorg_b@churnsense.ai",
+        "password": "UserBPass1",
+        "full_name": "No Org User B",
+    })
+    assert reg_a.status_code == 201 and reg_a.json()["organization_id"] is None
+    assert reg_b.status_code == 201 and reg_b.json()["organization_id"] is None
+    user_a_id = reg_a.json()["id"]
+
+    login_a = await client.post("/api/v1/auth/login", json={
+        "email": "noorg_a@churnsense.ai",
+        "password": "UserAPass1",
+    })
+    login_b = await client.post("/api/v1/auth/login", json={
+        "email": "noorg_b@churnsense.ai",
+        "password": "UserBPass1",
+    })
+    headers_a = {"Authorization": f"Bearer {login_a.json()['access_token']}"}
+    headers_b = {"Authorization": f"Bearer {login_b.json()['access_token']}"}
+
+    # Create a prediction owned by User A (organization_id is None on User A)
+    pred_a = Prediction(
+        customer_id=None,
+        model_id=None,
+        created_by=user_a_id,
+        churn_probability=0.91,
+        churn_prediction=True,
+        risk_level="critical",
+        prediction_threshold=0.5,
+    )
+    db_session.add(pred_a)
+    await db_session.flush()
+
+    # User A sees their own prediction & analytics; User B sees empty/zero and 403 on User A's prediction
+    ov_a = await client.get("/api/v1/analytics/overview", headers=headers_a)
+    ov_b = await client.get("/api/v1/analytics/overview", headers=headers_b)
+    assert ov_a.status_code == 200
+    assert ov_a.json()["customers_at_risk"] == 1
+    assert ov_a.json()["predicted_churners"] == 1
+    assert ov_b.status_code == 200
+    assert ov_b.json()["customers_at_risk"] == 0
+    assert ov_b.json()["predicted_churners"] == 0
+    assert ov_b.json()["average_churn_probability"] == 0.0
+
+    trend_a = await client.get("/api/v1/analytics/churn", headers=headers_a)
+    trend_b = await client.get("/api/v1/analytics/churn", headers=headers_b)
+    assert trend_a.status_code == 200 and len(trend_a.json()) == 1
+    assert trend_b.status_code == 200 and trend_b.json() == []
+
+    seg_a = await client.get("/api/v1/analytics/segments", headers=headers_a)
+    seg_b = await client.get("/api/v1/analytics/segments", headers=headers_b)
+    assert seg_a.status_code == 200 and len(seg_a.json()["risk_distribution"]) == 1
+    assert seg_b.status_code == 200 and seg_b.json()["risk_distribution"] == []
+
+    preds_b = await client.get("/api/v1/predictions", headers=headers_b)
+    assert preds_b.status_code == 200 and preds_b.json() == []
+
+    get_pred_b = await client.get(f"/api/v1/predictions/{pred_a.id}", headers=headers_b)
+    assert get_pred_b.status_code == 403
+
+    # Neither user without an organization can upload a dataset under a shared fallback org ID
+    import io
+    upload_a = await client.post(
+        "/api/v1/datasets/upload",
+        files={"file": ("a.csv", io.BytesIO(b"tenure,Churn\n1,Yes\n"), "text/csv")},
+        data={"name": "User A Dataset"},
+        headers=headers_a,
+    )
+    assert upload_a.status_code == 400
+    assert "organization" in upload_a.json()["detail"].lower()
+
+    # Empty lists across resource endpoints for org-less users (never matching NULL-org rows across users)
+    for path in ("/api/v1/datasets", "/api/v1/models", "/api/v1/customers", "/api/v1/reports"):
+        resp_b = await client.get(path, headers=headers_b)
+        assert resp_b.status_code == 200 and resp_b.json() == []

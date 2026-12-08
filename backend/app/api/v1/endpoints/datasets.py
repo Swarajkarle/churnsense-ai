@@ -44,6 +44,12 @@ async def upload_dataset(
     db: AsyncSession = Depends(get_db),
 ):
     """Upload a CSV dataset file."""
+    if not current_user.organization_id:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Organization membership is required to upload datasets",
+        )
+
     if not file.filename or not file.filename.lower().endswith(".csv"):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -64,7 +70,7 @@ async def upload_dataset(
         await f.write(content)
 
     dataset = Dataset(
-        organization_id=current_user.organization_id or "00000000-0000-0000-0000-000000000000",
+        organization_id=current_user.organization_id,
         uploaded_by=str(current_user.id),
         name=name,
         description=description,
@@ -85,6 +91,8 @@ async def list_datasets(
 ):
     """List all datasets for the current user's organization."""
     org_id = current_user.organization_id
+    if not org_id:
+        return []
     result = await db.execute(
         select(Dataset)
         .options(selectinload(Dataset.columns))
@@ -160,6 +168,6 @@ async def _get_dataset_or_404(
     dataset = result.scalar_one_or_none()
     if not dataset:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Dataset not found")
-    if dataset.organization_id != current_user.organization_id:
+    if not current_user.organization_id or dataset.organization_id != current_user.organization_id:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied")
     return dataset
