@@ -8,7 +8,7 @@ These are separate from SQLAlchemy ORM models to maintain clean separation.
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Literal, Optional
 
 from pydantic import BaseModel, EmailStr, Field, field_validator
 
@@ -127,11 +127,8 @@ class DatasetValidationResult(BaseModel):
 class PreprocessingConfigRequest(BaseModel):
     target_column: str
     test_split: float = Field(0.2, ge=0.1, le=0.5)
-    handle_missing: str = "mean_median"  # mean_median | drop | constant
-    encode_categorical: str = "onehot"  # onehot | label | ordinal
-    scale_numeric: str = "standard"  # standard | minmax | none
-    handle_outliers: bool = True
-    handle_imbalance: str = "none"  # none | smote | class_weight
+    scale_numeric: Literal["standard", "minmax", "none"] = "standard"
+    handle_imbalance: Literal["none", "smote", "class_weight"] = "class_weight"
 
 
 # ── ML Models ─────────────────────────────────────────────────────────────────
