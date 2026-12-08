@@ -32,6 +32,8 @@ async def get_current_user(
         )
     try:
         payload = decode_token(credentials.credentials)
+        if payload.get("type") != "access":
+            raise ValueError("Invalid token type")
         user_id: str = payload.get("sub", "")
         if not user_id:
             raise ValueError("Empty subject in token")

@@ -96,10 +96,10 @@ export default function RegisterPage() {
         <div className="glass-card">
         <form onSubmit={handleSubmit(onSubmit, onValidationError)} className="space-y-4">
             {[
-              { id: "full_name", label: "Full Name", type: "text", placeholder: "Swaraj Karle" },
-              { id: "email", label: "Work Email", type: "email", placeholder: "you@company.com" },
-              { id: "organization_name", label: "Organization Name", type: "text", placeholder: "Acme Corp" },
-              { id: "password", label: "Password", type: "password", placeholder: "Min 8 chars, 1 uppercase, 1 number" },
+              { id: "full_name", label: "Full Name", type: "text", placeholder: "Your full name", autoComplete: "name" },
+              { id: "email", label: "Work Email", type: "email", placeholder: "you@company.com", autoComplete: "email" },
+              { id: "organization_name", label: "Organization Name", type: "text", placeholder: "Your organization", autoComplete: "organization" },
+              { id: "password", label: "Password", type: "password", placeholder: "Min 8 chars, 1 uppercase, 1 number", autoComplete: "new-password" },
             ].map((field) => (
               <div key={field.id}>
                 <label htmlFor={field.id} className="block text-sm font-medium text-slate-300 mb-2">
@@ -108,6 +108,7 @@ export default function RegisterPage() {
                 <input
                   id={field.id}
                   type={field.type}
+                  autoComplete={field.autoComplete}
                   className="form-input"
                   placeholder={field.placeholder}
                   {...register(field.id as keyof RegisterFormData)}

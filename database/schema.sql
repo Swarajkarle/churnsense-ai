@@ -137,6 +137,7 @@ CREATE TABLE IF NOT EXISTS model_metrics (
     recall FLOAT,
     f1_score FLOAT,
     roc_auc FLOAT,
+    pr_auc FLOAT,
     confusion_matrix JSON,
     feature_importances JSON,
     computed_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP NOT NULL

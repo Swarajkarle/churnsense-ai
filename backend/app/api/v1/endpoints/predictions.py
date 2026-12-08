@@ -41,14 +41,30 @@ async def predict_individual(
     )
     model = await _resolve_model(payload.model_id, current_user, db)
     service = PredictionService()
-    result = await service.predict_individual(
-        features=payload.features,
-        model=model,
-        threshold=payload.threshold,
-        customer_id=payload.customer_id,
-        created_by=str(current_user.id),
-        db=db,
-    )
+    try:
+        result = await service.predict_individual(
+            features=payload.features,
+            model=model,
+            threshold=payload.threshold,
+            customer_id=payload.customer_id,
+            created_by=str(current_user.id),
+            db=db,
+        )
+    except FileNotFoundError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=f"Model artifact unavailable: {exc}",
+        )
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=str(exc),
+        )
+    except RuntimeError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=str(exc),
+        )
     return result
 
 
@@ -56,7 +72,7 @@ async def predict_individual(
 async def predict_bulk(
     file: UploadFile = File(...),
     model_id: Optional[str] = None,
-    threshold: float = 0.5,
+    threshold: float = Query(0.5, ge=0.0, le=1.0),
     current_user: User = Depends(require_analyst_or_above),
     db: AsyncSession = Depends(get_db),
 ):
@@ -94,17 +110,28 @@ async def predict_bulk(
     batch_id = str(uuid.uuid4())
 
     results = []
-    for row in rows:
-        pred = await service.predict_individual(
-            features=dict(row),
-            model=model,
-            threshold=threshold,
-            customer_id=row.get("customer_id"),
-            created_by=str(current_user.id),
-            db=db,
-            batch_id=batch_id,
+    try:
+        for row in rows:
+            pred = await service.predict_individual(
+                features=dict(row),
+                model=model,
+                threshold=threshold,
+                customer_id=row.get("customer_id"),
+                created_by=str(current_user.id),
+                db=db,
+                batch_id=batch_id,
+            )
+            results.append(pred)
+    except FileNotFoundError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=f"Model artifact unavailable: {exc}",
         )
-        results.append(pred)
+    except (ValueError, RuntimeError) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=str(exc),
+        )
 
     return results
 
@@ -151,6 +178,12 @@ async def get_prediction(
 
 async def _resolve_model(model_id: Optional[str], current_user: User, db: AsyncSession) -> MLModel:
     """Resolve the model to use: explicit ID, active model, or latest deployed model."""
+    if not current_user.organization_id:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="No active model found. Train and activate a model first.",
+        )
+
     if model_id:
         result = await db.execute(
             select(MLModel)

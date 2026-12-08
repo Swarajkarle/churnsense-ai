@@ -43,8 +43,11 @@ class ReportService:
                     "feature_names": model.feature_names,
                 }
 
+        if not current_user.organization_id:
+            raise ValueError("organization_id is required to generate reports")
+
         report = Report(
-            organization_id=current_user.organization_id or "00000000-0000-0000-0000-000000000000",
+            organization_id=current_user.organization_id,
             created_by=str(current_user.id),
             title=payload.title,
             report_type=payload.report_type,

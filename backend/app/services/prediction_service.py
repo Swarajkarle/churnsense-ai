@@ -31,6 +31,9 @@ logger = get_logger(__name__)
 settings = get_settings()
 
 
+_BUNDLE_CACHE: Dict[str, Dict[str, Any]] = {}
+
+
 def _classify_risk_level(probability: float, threshold: float = 0.5) -> str:
     """
     Map a churn probability to a risk category.
@@ -53,8 +56,7 @@ class PredictionService:
     """Runs end-to-end prediction with explanation and recommendations."""
 
     def __init__(self):
-        self._model_cache: Dict[str, Any] = {}
-        self._preprocessor_cache: Dict[str, ChurnPreprocessor] = {}
+        self._bundle_cache: Dict[str, Dict[str, Any]] = _BUNDLE_CACHE
         self._explainer = ExplainabilityService()
         self._recommendation_engine = RetentionRecommendationEngine()
 
@@ -76,28 +78,18 @@ class PredictionService:
             model.id, model.name, model.algorithm, len(features),
         )
 
-        # 1. Load artifacts (cached in memory for performance)
-        sklearn_model = self._load_model(str(model.id), model.artifact_path)
-        preprocessor = self._load_preprocessor(str(model.id), model.preprocessing_artifact_path)
+        # 1. Load bundled artifacts (cached across requests)
+        bundle = self._load_bundle(
+            str(model.id), model.artifact_path, model.preprocessing_artifact_path
+        )
+        sklearn_model = bundle["model"]
+        preprocessor = bundle["preprocessor"]
+        background_data = bundle.get("background_data")
 
-        # 2. Build feature DataFrame
+        # 2. Build raw feature DataFrame (preprocessor handles alignment & NaN imputation)
         df = pd.DataFrame([features])
 
-        # 3. Align features with preprocessor expectation
-        if hasattr(preprocessor, "numeric_features") and hasattr(preprocessor, "categorical_features"):
-            for col in preprocessor.numeric_features:
-                if col not in df.columns:
-                    df[col] = 0.0
-                else:
-                    df[col] = pd.to_numeric(df[col], errors="coerce").fillna(0.0)
-
-            for col in preprocessor.categorical_features:
-                if col not in df.columns:
-                    df[col] = "Unknown"
-                else:
-                    df[col] = df[col].fillna("Unknown").astype(str)
-
-        # 4. Preprocess
+        # 3. Preprocess identically to training
         try:
             X = preprocessor.transform(df)
             logger.info("Features preprocessed successfully: X.shape=%s", X.shape)
@@ -108,7 +100,7 @@ class PredictionService:
         if X.shape[0] == 0:
             raise RuntimeError("Preprocessing produced empty feature matrix")
 
-        # 5. Predict
+        # 4. Predict
         try:
             churn_prob = float(sklearn_model.predict_proba(X)[0][1]) if hasattr(sklearn_model, "predict_proba") else float(sklearn_model.predict(X)[0])
             churn_pred = churn_prob >= threshold
@@ -121,7 +113,7 @@ class PredictionService:
             logger.error("Model inference failed for model %s: %s", model.id, str(e), exc_info=True)
             raise RuntimeError(f"Model inference error: {str(e)}")
 
-        # 6. Create Prediction record
+        # 5. Create Prediction record
         prediction = Prediction(
             customer_id=customer_id,
             model_id=str(model.id),
@@ -137,10 +129,21 @@ class PredictionService:
         db.add(prediction)
         await db.flush()
 
-        # 7. SHAP explanation
+        # 6. SHAP explanation (using real training background data + original display values)
         try:
             feature_names = getattr(preprocessor, "feature_names_out", None) or list(features.keys())
-            exp_data = self._explainer.explain(sklearn_model, X, feature_names)
+            display_values = (
+                preprocessor.get_display_feature_values(df)
+                if hasattr(preprocessor, "get_display_feature_values")
+                else None
+            )
+            exp_data = self._explainer.explain(
+                sklearn_model,
+                X,
+                feature_names,
+                background_data=background_data,
+                display_values=display_values,
+            )
 
             explanation = PredictionExplanation(
                 prediction_id=str(prediction.id),
@@ -152,7 +155,7 @@ class PredictionService:
             )
             db.add(explanation)
 
-            # 8. Recommendations
+            # 7. Recommendations
             recs = self._recommendation_engine.generate(
                 churn_probability=churn_prob,
                 risk_level=risk_level,
@@ -194,23 +197,39 @@ class PredictionService:
                 return c
         return path
 
-    def _load_model(self, model_id: str, artifact_path: Optional[str]) -> Any:
-        if model_id in self._model_cache:
-            return self._model_cache[model_id]
-        resolved_path = self._resolve_artifact_path(artifact_path)
-        if not resolved_path or not os.path.exists(resolved_path):
-            raise FileNotFoundError(f"Model artifact not found: {artifact_path} (resolved: {resolved_path})")
-        loaded = joblib.load(resolved_path)
-        self._model_cache[model_id] = loaded
-        return loaded
+    def _load_bundle(
+        self,
+        model_id: str,
+        artifact_path: Optional[str],
+        preprocessor_path: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Load bundled artifact (or legacy separate model + preprocessor files)."""
+        if model_id in self._bundle_cache:
+            return self._bundle_cache[model_id]
 
-    def _load_preprocessor(self, model_id: str, preprocessor_path: Optional[str]) -> ChurnPreprocessor:
-        cache_key = f"{model_id}_pre"
-        if cache_key in self._preprocessor_cache:
-            return self._preprocessor_cache[cache_key]
-        resolved_path = self._resolve_artifact_path(preprocessor_path)
-        if not resolved_path or not os.path.exists(resolved_path):
-            raise FileNotFoundError(f"Preprocessor artifact not found: {preprocessor_path} (resolved: {resolved_path})")
-        preprocessor = ChurnPreprocessor.load(resolved_path)
-        self._preprocessor_cache[cache_key] = preprocessor
-        return preprocessor
+        resolved_artifact = self._resolve_artifact_path(artifact_path)
+        if not resolved_artifact or not os.path.exists(resolved_artifact):
+            raise FileNotFoundError(
+                f"Model artifact not found: {artifact_path} (resolved: {resolved_artifact})"
+            )
+
+        loaded = joblib.load(resolved_artifact)
+        if isinstance(loaded, dict) and "model" in loaded and "preprocessor" in loaded:
+            bundle = loaded
+        else:
+            # Backward compatibility for legacy separate model + preprocessor artifacts
+            resolved_pre = self._resolve_artifact_path(preprocessor_path)
+            if not resolved_pre or not os.path.exists(resolved_pre):
+                raise FileNotFoundError(
+                    f"Preprocessor artifact not found: {preprocessor_path} (resolved: {resolved_pre})"
+                )
+            preprocessor = ChurnPreprocessor.load(resolved_pre)
+            bundle = {
+                "model": loaded,
+                "preprocessor": preprocessor,
+                "background_data": None,
+                "metadata": {},
+            }
+
+        self._bundle_cache[model_id] = bundle
+        return bundle

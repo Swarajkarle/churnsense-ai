@@ -8,7 +8,7 @@ These are separate from SQLAlchemy ORM models to maintain clean separation.
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Literal, Optional
 
 from pydantic import BaseModel, EmailStr, Field, field_validator
 
@@ -127,11 +127,8 @@ class DatasetValidationResult(BaseModel):
 class PreprocessingConfigRequest(BaseModel):
     target_column: str
     test_split: float = Field(0.2, ge=0.1, le=0.5)
-    handle_missing: str = "mean_median"  # mean_median | drop | constant
-    encode_categorical: str = "onehot"  # onehot | label | ordinal
-    scale_numeric: str = "standard"  # standard | minmax | none
-    handle_outliers: bool = True
-    handle_imbalance: str = "none"  # none | smote | class_weight
+    scale_numeric: Literal["standard", "minmax", "none"] = "standard"
+    handle_imbalance: Literal["none", "smote", "class_weight"] = "class_weight"
 
 
 # ── ML Models ─────────────────────────────────────────────────────────────────
@@ -143,6 +140,7 @@ class TrainingRequest(BaseModel):
         default=["logistic_regression", "random_forest", "gradient_boosting"]
     )
     test_split: float = Field(0.2, ge=0.1, le=0.5)
+    cv_folds: int = Field(5, ge=2, le=10)
     random_state: int = 42
     preprocessing_config: Optional[PreprocessingConfigRequest] = None
     notes: Optional[str] = None
@@ -155,6 +153,7 @@ class ModelMetricSchema(BaseModel):
     recall: Optional[float]
     f1_score: Optional[float]
     roc_auc: Optional[float]
+    pr_auc: Optional[float] = None
     confusion_matrix: Optional[List[List[int]]]
     feature_importances: Optional[Dict[str, float]]
 
@@ -189,6 +188,24 @@ class IndividualPredictionRequest(BaseModel):
     features: Dict[str, Any]
     model_id: Optional[str] = None  # uses active model if None
     threshold: float = Field(0.5, ge=0.0, le=1.0)
+
+    @field_validator("features")
+    @classmethod
+    def validate_features(cls, v: Dict[str, Any]) -> Dict[str, Any]:
+        if not v:
+            raise ValueError("features dictionary must not be empty")
+        non_negative_numeric = {"tenure", "monthlycharges", "monthly_charges", "totalcharges", "total_charges"}
+        for key, val in v.items():
+            if isinstance(val, (dict, list, tuple, set)):
+                raise ValueError(f"Feature '{key}' must be a scalar value, not {type(val).__name__}")
+            if key.lower() in non_negative_numeric and val is not None and val != "":
+                try:
+                    num = float(val)
+                except (TypeError, ValueError):
+                    raise ValueError(f"Feature '{key}' must be numeric")
+                if num < 0 or not (-1e15 < num < 1e15):
+                    raise ValueError(f"Feature '{key}' must be a finite non-negative number")
+        return v
 
 
 class PredictionFactorSchema(BaseModel):

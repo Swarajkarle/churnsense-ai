@@ -3,10 +3,11 @@ FROM python:3.11-slim
 LABEL maintainer="Swaraj Karle"
 LABEL description="ChurnSense AI — FastAPI Backend"
 
-# System dependencies
+# System dependencies (libgomp1 for XGBoost/OpenMP, libpq-dev for psycopg2)
 RUN apt-get update && apt-get install -y --no-install-recommends \
     gcc \
     libpq-dev \
+    libgomp1 \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
@@ -16,8 +17,11 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir --upgrade pip \
     && pip install --no-cache-dir -r requirements.txt
 
-# Copy application code
+# Copy application code and Alembic migrations
 COPY app/ ./app/
+COPY alembic.ini ./
+COPY migrations/ ./migrations/
+COPY pyproject.toml ./
 
 # Create artifact directories
 RUN mkdir -p /data/uploads /data/models /data/logs

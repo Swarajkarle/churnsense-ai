@@ -36,6 +36,8 @@ async def list_customers(
     db: AsyncSession = Depends(get_db),
 ):
     """List customers with optional search and risk-level filtering."""
+    if not current_user.organization_id:
+        return []
     query = select(Customer).where(Customer.organization_id == current_user.organization_id)
     if search:
         search_pattern = f"%{search}%"
@@ -160,6 +162,6 @@ async def _get_customer_or_404(customer_id: str, current_user: User, db: AsyncSe
     customer = result.scalar_one_or_none()
     if not customer:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Customer not found")
-    if customer.organization_id != current_user.organization_id:
+    if not current_user.organization_id or customer.organization_id != current_user.organization_id:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied")
     return customer

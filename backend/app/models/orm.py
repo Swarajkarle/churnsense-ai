@@ -226,6 +226,7 @@ class ModelMetric(Base):
     recall = Column(Float, nullable=True)
     f1_score = Column(Float, nullable=True)
     roc_auc = Column(Float, nullable=True)
+    pr_auc = Column(Float, nullable=True)
     confusion_matrix = Column(JSON, nullable=True)  # [[TN,FP],[FN,TP]]
     feature_importances = Column(JSON, nullable=True)  # {feature: importance}
     computed_at = Column(DateTime(timezone=True), nullable=False, default=utcnow)

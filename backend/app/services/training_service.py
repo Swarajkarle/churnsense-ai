@@ -17,7 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import get_settings
 from app.core.database import AsyncSessionFactory
 from app.core.logging import get_logger
-from app.ml.training.trainer import ModelTrainer
+from app.ml.training.trainer import ModelTrainer, _to_json_safe
 from app.models.orm import Dataset, MLModel, ModelMetric, TrainingRun, User
 from app.schemas.schemas import TrainingRequest
 
@@ -74,6 +74,8 @@ class TrainingService:
 
                 trainer = ModelTrainer()
                 output_dir = settings.model_store_path
+                succeeded_count = 0
+                algo_errors = []
 
                 for algorithm in payload.algorithms:
                     logger.info("Training %s for run %s", algorithm, run_id)
@@ -89,53 +91,65 @@ class TrainingService:
                                 if payload.preprocessing_config else {}
                             ),
                             output_dir=output_dir,
+                            cv_folds=payload.cv_folds,
                         )
 
-                        # Persist model record
-                        model_name = f"{algorithm.replace('_', ' ').title()} v{str(uuid.uuid4())[:8]}"
-                        ml_model = MLModel(
-                            id=result_data["model_id"],
-                            organization_id=organization_id or "00000000-0000-0000-0000-000000000000",
-                            name=model_name,
-                            algorithm=algorithm,
-                            version="1.0.0",
-                            status="trained",
-                            is_active=False,
-                            artifact_path=result_data["artifact_path"],
-                            preprocessing_artifact_path=result_data["preprocessor_path"],
-                            feature_names=result_data["feature_names"],
-                            hyperparameters=result_data["hyperparameters"],
-                            training_dataset_id=payload.dataset_id,
-                            training_dataset_version=dataset.version,
-                            test_split=payload.test_split,
-                            random_state=payload.random_state,
-                            notes=payload.notes,
-                        )
-                        db.add(ml_model)
-                        await db.flush()
-
-                        # Persist metrics
-                        for metric_data in result_data["metrics"]:
-                            metric = ModelMetric(
-                                model_id=str(ml_model.id),
-                                split=metric_data["split"],
-                                accuracy=metric_data.get("accuracy"),
-                                precision=metric_data.get("precision"),
-                                recall=metric_data.get("recall"),
-                                f1_score=metric_data.get("f1_score"),
-                                roc_auc=metric_data.get("roc_auc"),
-                                confusion_matrix=metric_data.get("confusion_matrix"),
-                                feature_importances=metric_data.get("feature_importances"),
+                        # Persist each model in an isolated savepoint so one DB/algo error
+                        # never rolls back previously trained models in the same run.
+                        if not organization_id:
+                            raise ValueError("organization_id is required to save trained models")
+                        async with db.begin_nested():
+                            model_name = f"{algorithm.replace('_', ' ').title()} v{str(uuid.uuid4())[:8]}"
+                            ml_model = MLModel(
+                                id=result_data["model_id"],
+                                organization_id=organization_id,
+                                name=model_name,
+                                algorithm=algorithm,
+                                version="1.0.0",
+                                status="trained",
+                                is_active=False,
+                                artifact_path=result_data["artifact_path"],
+                                preprocessing_artifact_path=result_data["preprocessor_path"],
+                                feature_names=_to_json_safe(result_data["feature_names"]),
+                                hyperparameters=_to_json_safe(result_data["hyperparameters"]),
+                                training_dataset_id=payload.dataset_id,
+                                training_dataset_version=dataset.version,
+                                test_split=payload.test_split,
+                                random_state=payload.random_state,
+                                notes=payload.notes,
                             )
-                            db.add(metric)
+                            db.add(ml_model)
+                            await db.flush()
 
-                        await db.flush()
+                            for metric_data in result_data["metrics"]:
+                                metric = ModelMetric(
+                                    model_id=str(ml_model.id),
+                                    split=metric_data["split"],
+                                    accuracy=metric_data.get("accuracy"),
+                                    precision=metric_data.get("precision"),
+                                    recall=metric_data.get("recall"),
+                                    f1_score=metric_data.get("f1_score"),
+                                    roc_auc=metric_data.get("roc_auc"),
+                                    pr_auc=metric_data.get("pr_auc"),
+                                    confusion_matrix=_to_json_safe(metric_data.get("confusion_matrix")),
+                                    feature_importances=_to_json_safe(metric_data.get("feature_importances")),
+                                )
+                                db.add(metric)
+
+                            await db.flush()
+                        succeeded_count += 1
                         logger.info("Model %s (%s) saved successfully", ml_model.id, algorithm)
 
                     except Exception as e:
                         logger.error("Algorithm %s failed: %s", algorithm, str(e))
+                        algo_errors.append(f"{algorithm}: {e}")
+
+                if succeeded_count == 0 and algo_errors:
+                    raise RuntimeError("; ".join(algo_errors))
 
                 run.status = "completed"
+                if algo_errors:
+                    run.error_message = "; ".join(algo_errors)
                 run.completed_at = datetime.now(timezone.utc)
                 if run.started_at:
                     run.duration_seconds = (
