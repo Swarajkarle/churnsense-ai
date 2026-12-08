@@ -189,6 +189,24 @@ class IndividualPredictionRequest(BaseModel):
     model_id: Optional[str] = None  # uses active model if None
     threshold: float = Field(0.5, ge=0.0, le=1.0)
 
+    @field_validator("features")
+    @classmethod
+    def validate_features(cls, v: Dict[str, Any]) -> Dict[str, Any]:
+        if not v:
+            raise ValueError("features dictionary must not be empty")
+        non_negative_numeric = {"tenure", "monthlycharges", "monthly_charges", "totalcharges", "total_charges"}
+        for key, val in v.items():
+            if isinstance(val, (dict, list, tuple, set)):
+                raise ValueError(f"Feature '{key}' must be a scalar value, not {type(val).__name__}")
+            if key.lower() in non_negative_numeric and val is not None and val != "":
+                try:
+                    num = float(val)
+                except (TypeError, ValueError):
+                    raise ValueError(f"Feature '{key}' must be numeric")
+                if num < 0 or not (-1e15 < num < 1e15):
+                    raise ValueError(f"Feature '{key}' must be a finite non-negative number")
+        return v
+
 
 class PredictionFactorSchema(BaseModel):
     feature: str
