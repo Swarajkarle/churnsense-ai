@@ -98,7 +98,7 @@ export default function LoginPage() {
               <input
                 id="email"
                 type="email"
-                autoComplete="email"
+                autoComplete="username"
                 className="form-input"
                 placeholder="you@company.com"
                 {...register("email")}
