@@ -61,22 +61,24 @@ export default function DashboardPage() {
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-5">
         <KpiCard
           icon={<Users className="w-5 h-5" />}
-          label="Total Customers"
+          label="Stored Customers"
           value={overviewLoading ? "—" : String(overview?.total_customers ?? 0)}
           color="brand"
+          sub="Customer records in database"
         />
         <KpiCard
           icon={<AlertTriangle className="w-5 h-5" />}
-          label="At Risk"
+          label="At Risk Predictions"
           value={overviewLoading ? "—" : String(overview?.customers_at_risk ?? 0)}
           color="amber"
-          sub="High + Critical risk"
+          sub="High + critical prediction runs"
         />
         <KpiCard
           icon={<TrendingDown className="w-5 h-5" />}
           label="Predicted Churners"
           value={overviewLoading ? "—" : String(overview?.predicted_churners ?? 0)}
           color="red"
+          sub="Across prediction runs"
         />
         <KpiCard
           icon={<Activity className="w-5 h-5" />}
@@ -87,6 +89,7 @@ export default function DashboardPage() {
               : `${((overview?.average_churn_probability ?? 0) * 100).toFixed(1)}%`
           }
           color="cyan"
+          sub="Across prediction runs"
         />
       </div>
 
@@ -191,7 +194,10 @@ export default function DashboardPage() {
 
       {/* Contract Churn Breakdown */}
       <div className="glass-card">
-        <h2 className="text-sm font-semibold text-white mb-5">Churn Rate by Contract Type</h2>
+        <div className="mb-5">
+          <h2 className="text-sm font-semibold text-white">Churn Rate by Contract Type</h2>
+          <p className="text-xs text-slate-400 mt-0.5">Historical churn rate from stored customer records</p>
+        </div>
         {segments?.by_contract && segments.by_contract.length > 0 ? (
           <ResponsiveContainer width="100%" height={220}>
             <BarChart data={segments.by_contract}>
@@ -206,7 +212,7 @@ export default function DashboardPage() {
             </BarChart>
           </ResponsiveContainer>
         ) : (
-          <EmptyChart message="No customer or contract data available yet." />
+          <EmptyChart message="No stored customer records with contract data yet. Ad-hoc predictions do not create customer records." />
         )}
       </div>
     </div>
