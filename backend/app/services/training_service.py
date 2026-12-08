@@ -89,6 +89,7 @@ class TrainingService:
                                 if payload.preprocessing_config else {}
                             ),
                             output_dir=output_dir,
+                            cv_folds=payload.cv_folds,
                         )
 
                         # Persist model record
@@ -124,6 +125,7 @@ class TrainingService:
                                 recall=metric_data.get("recall"),
                                 f1_score=metric_data.get("f1_score"),
                                 roc_auc=metric_data.get("roc_auc"),
+                                pr_auc=metric_data.get("pr_auc"),
                                 confusion_matrix=metric_data.get("confusion_matrix"),
                                 feature_importances=metric_data.get("feature_importances"),
                             )

@@ -140,6 +140,7 @@ class TrainingRequest(BaseModel):
         default=["logistic_regression", "random_forest", "gradient_boosting"]
     )
     test_split: float = Field(0.2, ge=0.1, le=0.5)
+    cv_folds: int = Field(5, ge=2, le=10)
     random_state: int = 42
     preprocessing_config: Optional[PreprocessingConfigRequest] = None
     notes: Optional[str] = None
@@ -152,6 +153,7 @@ class ModelMetricSchema(BaseModel):
     recall: Optional[float]
     f1_score: Optional[float]
     roc_auc: Optional[float]
+    pr_auc: Optional[float] = None
     confusion_matrix: Optional[List[List[int]]]
     feature_importances: Optional[Dict[str, float]]
 
