@@ -12,7 +12,7 @@ export default function HistoryPage() {
   });
 
   return (
-    <div className="p-8 space-y-6 animate-fade-in">
+    <div className="p-4 sm:p-6 lg:p-8 space-y-6 animate-fade-in">
       <div className="section-header">
         <div>
           <h1 className="section-title">Prediction History</h1>
@@ -30,7 +30,8 @@ export default function HistoryPage() {
             <p className="text-sm text-slate-400">No predictions yet</p>
           </div>
         ) : (
-          <table className="data-table">
+          <div className="overflow-x-auto">
+            <table className="data-table">
             <thead>
               <tr>
                 <th>Prediction ID</th>
@@ -55,7 +56,8 @@ export default function HistoryPage() {
                 </tr>
               ))}
             </tbody>
-          </table>
+            </table>
+          </div>
         )}
       </div>
     </div>

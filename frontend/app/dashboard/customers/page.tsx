@@ -28,7 +28,7 @@ export default function CustomersPage() {
   const customers = data || [];
 
   return (
-    <div className="p-8 animate-fade-in">
+    <div className="p-4 sm:p-6 lg:p-8 animate-fade-in">
       <div className="section-header">
         <div>
           <h1 className="section-title">Customer Management</h1>
@@ -51,7 +51,7 @@ export default function CustomersPage() {
         </div>
         <select
           id="risk-filter"
-          className="form-input w-44"
+          className="form-input w-full sm:w-44"
           value={riskFilter}
           onChange={(e) => { setRiskFilter(e.target.value); setPage(1); }}
         >

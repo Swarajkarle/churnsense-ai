@@ -16,6 +16,7 @@ export default function PredictionsPage() {
   const [loading, setLoading] = useState(false);
   const [result, setResult] = useState<Prediction | null>(null);
   const [bulkResults, setBulkResults] = useState<Prediction[]>([]);
+  const [bulkFileName, setBulkFileName] = useState("");
   const fileRef = useRef<HTMLInputElement>(null);
 
   // Individual prediction fields with default values
@@ -70,7 +71,7 @@ export default function PredictionsPage() {
   };
 
   return (
-    <div className="p-8 space-y-8 animate-fade-in">
+    <div className="p-4 sm:p-6 lg:p-8 space-y-6 sm:space-y-8 animate-fade-in">
       <div className="section-header">
         <div>
           <h1 className="section-title">Churn Prediction</h1>
@@ -104,7 +105,7 @@ export default function PredictionsPage() {
               <Zap className="w-4 h-4 text-brand-400" />
               Customer Features
             </h2>
-            <div className="grid grid-cols-2 gap-3 mb-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-4">
               {Object.keys(features).map((key) => (
                 <div key={key}>
                   <label className="block text-xs font-medium text-slate-400 mb-1">{key}</label>
@@ -144,7 +145,18 @@ export default function PredictionsPage() {
           {/* Result */}
           <div className="glass-card">
             <h2 className="text-sm font-semibold text-white mb-5">Prediction Result</h2>
-            {result ? (
+            {loading ? (
+              <div className="space-y-5 py-4">
+                <div className="skeleton h-16 w-40 mx-auto rounded-xl" />
+                <div className="skeleton h-2 w-full rounded-full" />
+                <div className="skeleton h-8 w-36 mx-auto rounded-full" />
+                <div className="space-y-2 pt-2">
+                  <div className="skeleton h-10 w-full rounded-lg" />
+                  <div className="skeleton h-10 w-full rounded-lg" />
+                  <div className="skeleton h-10 w-full rounded-lg" />
+                </div>
+              </div>
+            ) : result ? (
               <div className="space-y-5">
                 {/* Probability */}
                 <div className="text-center py-4">
@@ -216,11 +228,18 @@ export default function PredictionsPage() {
             Upload a CSV with customer features. The same columns used during training are required.
             Predictions will be returned for each row.
           </p>
-          <div className="flex items-center gap-3 mb-4">
+          <div className="flex flex-wrap items-center gap-3 mb-4">
             <label htmlFor="bulk-csv-input" className="btn-secondary cursor-pointer">
               <Upload className="w-4 h-4" />
-              Choose CSV
-              <input id="bulk-csv-input" ref={fileRef} type="file" accept=".csv" className="hidden" />
+              <span className="truncate max-w-48">{bulkFileName || "Choose CSV"}</span>
+              <input
+                id="bulk-csv-input"
+                ref={fileRef}
+                type="file"
+                accept=".csv"
+                className="hidden"
+                onChange={(e) => setBulkFileName(e.target.files?.[0]?.name || "")}
+              />
             </label>
             <button
               id="bulk-predict-btn"

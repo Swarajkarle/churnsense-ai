@@ -8,8 +8,10 @@ import { toast } from "sonner";
 import { Brain, Play, CheckCircle, Cpu, Loader2, BarChart3 } from "lucide-react";
 import { clsx } from "clsx";
 import {
-  ResponsiveContainer, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip,
+  ResponsiveContainer, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Legend,
 } from "recharts";
+import { ChartTooltip } from "@/components/ui/ChartTooltip";
+import { ChartCardSkeleton, TableCardSkeleton } from "@/components/ui/Skeletons";
 
 const ALGORITHMS = [
   { id: "logistic_regression", label: "Logistic Regression", desc: "Fast, interpretable baseline" },
@@ -29,7 +31,7 @@ export default function ModelsPage() {
   const [testSplit, setTestSplit] = useState(0.2);
   const [training, setTraining] = useState(false);
 
-  const { data: models = [], refetch: refetchModels } = useQuery<MLModel[]>({
+  const { data: models = [], isLoading: modelsLoading, isFetching, refetch: refetchModels } = useQuery<MLModel[]>({
     queryKey: ["models"],
     queryFn: () => modelApi.list().then((r) => r.data),
   });
@@ -91,7 +93,7 @@ export default function ModelsPage() {
     });
 
   return (
-    <div className="p-8 space-y-8 animate-fade-in">
+    <div className="p-4 sm:p-6 lg:p-8 space-y-6 sm:space-y-8 animate-fade-in">
       <div className="section-header">
         <div>
           <h1 className="section-title">Model Training</h1>
@@ -193,25 +195,31 @@ export default function ModelsPage() {
       </div>
 
       {/* Model Comparison Chart */}
-      {comparisonData.length > 0 && (
+      {modelsLoading ? (
+        <ChartCardSkeleton height="h-64" />
+      ) : comparisonData.length > 0 && (
         <div className="glass-card">
-          <h2 className="text-sm font-semibold text-white mb-5 flex items-center gap-2">
-            <BarChart3 className="w-4 h-4 text-brand-400" />
-            Model Comparison (Test Set)
-          </h2>
-          <ResponsiveContainer width="100%" height={250}>
+          <div className="mb-5 flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-sm font-semibold text-white flex items-center gap-2">
+              <BarChart3 className="w-4 h-4 text-brand-400" />
+              Model Comparison (Test Set)
+            </h2>
+            <span className="text-xs text-slate-400">Held-out split percentages</span>
+          </div>
+          <ResponsiveContainer width="100%" height={260}>
             <BarChart data={comparisonData} barGap={4}>
-              <CartesianGrid strokeDasharray="3 3" stroke="#2a2a45" />
-              <XAxis dataKey="name" tick={{ fill: "#94a3b8", fontSize: 11 }} />
-              <YAxis tick={{ fill: "#94a3b8", fontSize: 11 }} domain={[0, 100]} unit="%" />
+              <CartesianGrid strokeDasharray="3 3" stroke="#2a2a45" vertical={false} />
+              <XAxis dataKey="name" tick={{ fill: "#94a3b8", fontSize: 11 }} axisLine={{ stroke: "#2a2a45" }} tickLine={false} />
+              <YAxis tick={{ fill: "#94a3b8", fontSize: 11 }} domain={[0, 100]} unit="%" axisLine={false} tickLine={false} />
               <Tooltip
-                contentStyle={{ background: "#161625", border: "1px solid #2a2a45", borderRadius: 8, fontSize: 12 }}
-                formatter={(v: number) => `${v}%`}
+                cursor={{ fill: "rgba(99, 102, 241, 0.08)" }}
+                content={<ChartTooltip valueFormatter={(v) => `${v.toFixed(1)}%`} />}
               />
-              <Bar dataKey="accuracy" fill="#6366f1" radius={[4, 4, 0, 0]} name="Accuracy" />
-              <Bar dataKey="f1" fill="#06b6d4" radius={[4, 4, 0, 0]} name="F1 Score" />
-              <Bar dataKey="roc_auc" fill="#10b981" radius={[4, 4, 0, 0]} name="ROC-AUC" />
-              <Bar dataKey="pr_auc" fill="#f59e0b" radius={[4, 4, 0, 0]} name="PR-AUC" />
+              <Legend wrapperStyle={{ fontSize: "12px", paddingTop: "8px" }} />
+              <Bar dataKey="accuracy" fill="#6366f1" radius={[5, 5, 0, 0]} name="Accuracy" animationDuration={600} />
+              <Bar dataKey="f1" fill="#06b6d4" radius={[5, 5, 0, 0]} name="F1 Score" animationDuration={650} />
+              <Bar dataKey="roc_auc" fill="#10b981" radius={[5, 5, 0, 0]} name="ROC-AUC" animationDuration={700} />
+              <Bar dataKey="pr_auc" fill="#f59e0b" radius={[5, 5, 0, 0]} name="PR-AUC" animationDuration={750} />
             </BarChart>
           </ResponsiveContainer>
         </div>
@@ -219,19 +227,23 @@ export default function ModelsPage() {
 
       {/* Models Table */}
       <div className="glass-card p-0 overflow-hidden">
-        <div className="px-6 py-4 border-b border-surface-border flex justify-between items-center">
+        <div className="px-5 sm:px-6 py-4 border-b border-surface-border flex justify-between items-center">
           <h2 className="text-sm font-semibold text-white">Trained Models</h2>
           <button onClick={() => refetchModels()} className="btn-secondary text-xs py-1.5 px-3">
+            {isFetching ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : null}
             Refresh
           </button>
         </div>
-        {models.length === 0 ? (
+        {modelsLoading ? (
+          <TableCardSkeleton rows={4} cols={8} />
+        ) : models.length === 0 ? (
           <div className="py-16 text-center">
             <Brain className="w-10 h-10 text-slate-600 mx-auto mb-3" />
             <p className="text-sm text-slate-400">No models trained yet</p>
           </div>
         ) : (
-          <table className="data-table">
+          <div className="overflow-x-auto">
+            <table className="data-table">
             <thead>
               <tr>
                 <th>Name</th>
@@ -288,7 +300,8 @@ export default function ModelsPage() {
                 );
               })}
             </tbody>
-          </table>
+            </table>
+          </div>
         )}
       </div>
     </div>

@@ -9,7 +9,7 @@ export default function SettingsPage() {
   });
 
   return (
-    <div className="p-8 space-y-8 animate-fade-in max-w-2xl">
+    <div className="p-4 sm:p-6 lg:p-8 space-y-6 sm:space-y-8 animate-fade-in max-w-2xl">
       <div>
         <h1 className="section-title">Settings</h1>
         <p className="section-subtitle">Configure platform behavior and risk thresholds</p>
