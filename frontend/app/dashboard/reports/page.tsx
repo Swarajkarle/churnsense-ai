@@ -6,10 +6,11 @@ import { reportApi } from "@/lib/api";
 import type { Report } from "@/types";
 import { toast } from "sonner";
 import { FileText, Plus, Loader2, Download } from "lucide-react";
+import { TableCardSkeleton } from "@/components/ui/Skeletons";
 
 export default function ReportsPage() {
   const [generating, setGenerating] = useState(false);
-  const { data: reports = [], refetch } = useQuery<Report[]>({
+  const { data: reports = [], isLoading, refetch } = useQuery<Report[]>({
     queryKey: ["reports"],
     queryFn: () => reportApi.list().then((r) => r.data),
   });
@@ -37,7 +38,7 @@ export default function ReportsPage() {
   };
 
   return (
-    <div className="p-8 space-y-8 animate-fade-in">
+    <div className="p-4 sm:p-6 lg:p-8 space-y-6 sm:space-y-8 animate-fade-in">
       <div className="section-header">
         <div>
           <h1 className="section-title">Reports</h1>
@@ -49,7 +50,11 @@ export default function ReportsPage() {
         </button>
       </div>
 
-      {reports.length === 0 ? (
+      {isLoading ? (
+        <div className="glass-card p-0 overflow-hidden">
+          <TableCardSkeleton rows={4} cols={4} />
+        </div>
+      ) : reports.length === 0 ? (
         <div className="glass-card text-center py-16">
           <FileText className="w-10 h-10 text-slate-600 mx-auto mb-3" />
           <p className="text-sm text-slate-400">No reports generated yet</p>
@@ -57,7 +62,8 @@ export default function ReportsPage() {
         </div>
       ) : (
         <div className="glass-card p-0 overflow-hidden">
-          <table className="data-table">
+          <div className="overflow-x-auto">
+            <table className="data-table">
             <thead>
               <tr>
                 <th>Title</th>
@@ -81,6 +87,7 @@ export default function ReportsPage() {
               ))}
             </tbody>
           </table>
+          </div>
         </div>
       )}
     </div>

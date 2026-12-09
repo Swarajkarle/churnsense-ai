@@ -73,7 +73,7 @@ export default function DatasetsPage() {
   };
 
   return (
-    <div className="p-8 space-y-8 animate-fade-in">
+    <div className="p-4 sm:p-6 lg:p-8 space-y-6 sm:space-y-8 animate-fade-in">
       <div className="section-header">
         <div>
           <h1 className="section-title">Dataset Management</h1>
@@ -110,7 +110,7 @@ export default function DatasetsPage() {
             />
           </div>
         </div>
-        <div className="flex items-center gap-4">
+        <div className="flex flex-wrap items-center gap-3 sm:gap-4">
           <label
             htmlFor="csv-file-input"
             className="btn-secondary cursor-pointer flex items-center gap-2"
@@ -168,7 +168,8 @@ export default function DatasetsPage() {
             </p>
           </div>
         ) : (
-          <table className="data-table">
+          <div className="overflow-x-auto">
+            <table className="data-table">
             <thead>
               <tr>
                 <th>Name</th>
@@ -228,7 +229,8 @@ export default function DatasetsPage() {
                 </tr>
               ))}
             </tbody>
-          </table>
+            </table>
+          </div>
         )}
       </div>
     </div>

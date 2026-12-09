@@ -24,7 +24,7 @@ export default function ProfilePage() {
   };
 
   return (
-    <div className="p-8 space-y-6 animate-fade-in max-w-xl">
+    <div className="p-4 sm:p-6 lg:p-8 space-y-6 animate-fade-in max-w-xl">
       <div>
         <h1 className="section-title">Profile</h1>
         <p className="section-subtitle">Manage your account information</p>

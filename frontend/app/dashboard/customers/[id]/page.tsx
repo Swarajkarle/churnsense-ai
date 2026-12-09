@@ -45,9 +45,9 @@ export default function CustomerDetailPage() {
   const recommendations = pred?.recommendations || [];
 
   return (
-    <div className="p-8 space-y-6 animate-fade-in">
+    <div className="p-4 sm:p-6 lg:p-8 space-y-6 animate-fade-in">
       {/* Header */}
-      <div className="flex items-center gap-4">
+      <div className="flex flex-wrap items-center gap-4">
         <Link href="/dashboard/customers" className="btn-secondary py-2 px-3">
           <ArrowLeft className="w-4 h-4" />
         </Link>
