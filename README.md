@@ -8,115 +8,159 @@
 [![Next.js](https://img.shields.io/badge/Next.js-14-black.svg)](https://nextjs.org)
 [![FastAPI](https://img.shields.io/badge/FastAPI-0.111-teal.svg)](https://fastapi.tiangolo.com)
 
+ChurnSense AI is a full-stack platform that predicts **which customers are likely to leave**, explains **why**, and recommends **what to do about it**. Upload a tabular customer dataset, benchmark five classification models without data leakage, then score customers one at a time or in bulk with SHAP explanations.
+
 ---
 
-## Project Overview
+## Contents
 
-**ChurnSense AI** is a full-stack customer churn prediction, explainability, and retention platform. It enables teams to upload tabular customer datasets, train and benchmark multiple classification models without data leakage, run individual or bulk inference with SHAP explanations, and generate retention recommendations.
+- [Highlights](#highlights)
+- [Architecture](#architecture)
+- [ML Workflow](#ml-workflow)
+- [Quick Start](#quick-start)
+- [Local Development](#local-development)
+- [API Usage](#api-usage)
+- [Testing and CI](#testing-and-ci)
+- [Dataset](#dataset)
+- [License](#license)
+
+---
+
+## Highlights
+
+| Area | What it does |
+|---|---|
+| **Leakage-free training** | Test set held out before any preprocessing; a fresh pipeline is fitted in every CV fold |
+| **Honest model selection** | The winner is chosen from cross-validation metrics only, never from the test set |
+| **Explainable predictions** | SHAP (Tree / Linear explainers, with a fallback) behind individual predictions |
+| **Actionable output** | Risk tiers and retention recommendations from rules and SHAP factors |
+| **Reproducibility** | Fixed seeds, versioned artifact bundles and dataset SHA-256 hashes |
+| **Production-style stack** | Async FastAPI, PostgreSQL, Alembic migrations, JWT auth, Docker Compose and CI |
 
 ---
 
 ## Architecture
 
+```mermaid
+flowchart TD
+    U[User Browser] --> F["Next.js 14 Frontend<br/>TypeScript, Tailwind CSS, TanStack Query, Zustand"]
+    F -->|"REST /api/v1 + JWT"| B["FastAPI Backend<br/>Python 3.11, async SQLAlchemy 2.x, Alembic"]
+    B --> S[Service Layer]
+    B --> M[ML Layer]
+    S --> DB[("PostgreSQL 15<br/>14-table schema")]
+    M --> A[("Joblib artifact bundles<br/>+ metadata JSON")]
 ```
-User Browser
- ↓
-Next.js 14 Frontend (TypeScript · Tailwind CSS · TanStack Query · Zustand)
- ↓  REST + JWT Bearer Auth (/api/v1)
-FastAPI Backend (Python 3.11 · SQLAlchemy 2.x async · Alembic)
- ├── Services (backend/app/services/):
- │   ├── DatasetService (CSV validation, column profiling, quality scoring)
- │   ├── TrainingService (async training orchestration & DB metric persistence)
- │   ├── PredictionService (bundled inference, risk tiering, SHAP + rules)
- │   ├── RetentionRecommendationEngine (rule + SHAP factor recommendations)
- │   ├── AnalyticsService (organization-scoped KPIs, trends, segments)
- │   └── ReportService (structured JSON report generation)
- └── ML Layer (backend/app/ml/):
-     ├── ChurnFeatureEngineer (case-insensitive deterministic features)
-     ├── ChurnPreprocessor (ID dropping, median/mode imputation, OHE, scaling)
-     ├── ModelTrainer (stratified split, k-fold CV, imbalance handling, bundling)
-     └── ExplainabilityService (SHAP TreeExplainer / LinearExplainer + fallback)
- ↓
-PostgreSQL 15 (14-table normalized schema)
- ↓
-ML Artifact Bundles (Joblib: pipeline + preprocessor + model + background + metadata JSON)
-```
+
+### Services (`backend/app/services/`)
+
+| Service | Responsibility |
+|---|---|
+| `DatasetService` | CSV validation, column profiling, quality scoring |
+| `TrainingService` | Async training orchestration and metric persistence |
+| `PredictionService` | Bundled inference, risk tiering, SHAP and rules |
+| `RetentionRecommendationEngine` | Recommendations from rules and SHAP factors |
+| `AnalyticsService` | Organization-scoped KPIs, trends and segments |
+| `ReportService` | Structured JSON report generation |
+
+### ML layer (`backend/app/ml/`)
+
+| Component | Responsibility |
+|---|---|
+| `ChurnFeatureEngineer` | Case-insensitive, deterministic features |
+| `ChurnPreprocessor` | ID dropping, median/mode imputation, one-hot encoding, scaling |
+| `ModelTrainer` | Stratified split, k-fold CV, imbalance handling, bundling |
+| `ExplainabilityService` | SHAP TreeExplainer / LinearExplainer with fallback |
 
 ---
 
-## ML Workflow & Reproducibility
+## ML Workflow
 
-1. **Leakage-Free Splitting**
-   - A stratified held-out test set (default `20%`) is separated **before** any imputation, encoding, scaling, or resampling.
-2. **Stratified K-Fold Cross-Validation**
-   - Inside the training split only, `StratifiedKFold` (default `5` folds) builds a fresh `Pipeline(ChurnPreprocessor -> [SMOTE] -> Estimator)` per fold so fold validation sets never leak into preprocessing or oversampling.
-   - During benchmarking (`--benchmark-all`), the winning algorithm is selected **strictly from mean CV metrics** (`cv.roc_auc`, with `cv.pr_auc` and `cv.f1_score` tie-breakers) — never from the held-out test set.
-3. **Class Imbalance Handling**
-   - Configurable via `handle_imbalance`: `class_weight` (balanced weights / `scale_pos_weight`), `smote` (applied only inside training folds via `imblearn.pipeline.Pipeline`), or `none`.
-4. **Reproducible Bundled Artifacts**
-   - Seeds are set across Python, NumPy, splits, CV, SMOTE, and every estimator.
-   - Each trained run writes a single `model_<id>.joblib` bundle (fitted pipeline, preprocessor, estimator, 100-row transformed training background for SHAP, and metadata) alongside `metadata_<id>.json` recording hyperparameters, CV/train/test metrics, library versions, seed, and dataset SHA-256 hash.
+```mermaid
+flowchart LR
+    D[Dataset] --> SP{Stratified split}
+    SP -->|80% train| CV["Stratified 5-fold CV<br/>Preprocess, SMOTE (optional), Model"]
+    SP -->|20% test| T[Held-out evaluation]
+    CV --> W[Select winner by CV]
+    W --> T
+    T --> AR[Artifact bundle]
+```
 
-### Dataset (Synthetic)
-- Bundled demo datasets in [`ml/data/synthetic/`](ml/data/README.md) are **100% synthetic** (no real customer records), generated by [`scripts/generate_demo_data.py`](scripts/generate_demo_data.py) using a 21-column schema inspired by the public IBM Telco Customer Churn dataset:
-  - `ml/data/synthetic/demo.csv`: 2,000 synthetic rows, 10.0% `Churn=Yes`
-  - `ml/data/synthetic/demo_customers.csv`: 1,500 synthetic rows, 9.6% `Churn=Yes`
+1. **Leakage-free splitting:** a stratified test set (default 20%) is separated **before** any imputation, encoding, scaling or resampling.
+2. **Stratified k-fold CV:** within the training split only, each fold (default 5) builds a fresh `Pipeline(ChurnPreprocessor -> [SMOTE] -> Estimator)`.
+3. **Model selection:** with `--benchmark-all`, the winner is picked by mean CV ROC-AUC, with PR-AUC and F1 as tie-breakers.
+4. **Class imbalance:** set `handle_imbalance` to `class_weight` (balanced weights / `scale_pos_weight`), `smote` (training folds only, via `imblearn`) or `none`.
+5. **Reproducible artifacts:** seeds are set across Python, NumPy, splits, CV, SMOTE and every estimator.
 
-### Supported Algorithms & Reported Metrics
-- **Algorithms (5):** `logistic_regression`, `decision_tree`, `random_forest`, `gradient_boosting`, `xgboost`
-- **Metrics (CV mean ± std and held-out test):** `ROC-AUC`, `PR-AUC` (`average_precision_score`), `Precision`, `Recall`, `F1 Score`, `Accuracy`, and confusion matrix.
+Each run writes:
+
+- `model_<id>.joblib`: fitted pipeline, preprocessor, estimator, 100-row transformed background sample for SHAP, and metadata
+- `metadata_<id>.json`: hyperparameters, CV/train/test metrics, library versions, seed and dataset hash
+
+**Algorithms:** `logistic_regression`, `decision_tree`, `random_forest`, `gradient_boosting`, `xgboost`
+
+**Metrics** (CV mean ± std and held-out test): ROC-AUC, PR-AUC, Precision, Recall, F1, Accuracy and confusion matrix.
 
 ---
 
-## Local Setup & Commands
+## Quick Start
 
-### Prerequisites
-- Python 3.11 (`libomp` required on macOS for XGBoost)
-- Node.js 20+
-- Docker & Docker Compose (or PostgreSQL 15 locally)
+Requires Docker and Docker Compose.
 
-### 1. Backend & ML Environment
 ```bash
 git clone https://github.com/Swarajkarle/churnsense-ai.git
 cd churnsense-ai
 cp .env.example .env
 
+docker compose up -d --build   # PostgreSQL, backend (runs migrations), frontend
+docker compose ps              # check status and health
+docker compose down            # stop and remove containers
+```
+
+---
+
+## Local Development
+
+### Prerequisites
+
+- Python 3.11 (`libomp` is required on macOS for XGBoost)
+- Node.js 20+
+- PostgreSQL 15 (or run it with Docker)
+
+All command blocks below start from the repository root.
+
+### 1. Environment
+
+```bash
+cp .env.example .env
 python3.11 -m venv .venv
 source .venv/bin/activate
 pip install --upgrade pip
 pip install -r backend/requirements.txt
 ```
 
-### 2. Standalone ML Training & Benchmarking
-```bash
-# Train a single model with 5-fold CV and held-out test evaluation
-python ml/training/train.py --data ml/data/synthetic/demo.csv --algorithm logistic_regression --seed 42
+### 2. Train and benchmark models
 
-# Benchmark all 5 algorithms (selects winner via CV only)
-python ml/training/train.py --data ml/data/synthetic/demo.csv --benchmark-all --imbalance class_weight --seed 42
+```bash
+# Single model: 5-fold CV and held-out test evaluation
+python ml/training/train.py --data ml/data/synthetic/demo.csv \
+  --algorithm logistic_regression --seed 42
+
+# All five algorithms, winner selected by CV
+python ml/training/train.py --data ml/data/synthetic/demo.csv \
+  --benchmark-all --imbalance class_weight --seed 42
 ```
 
-### 3. Running Backend Tests
-```bash
-# Default SQLite test mode
-cd backend
-../.venv/bin/pytest tests/ -v
+### 3. Backend (PostgreSQL must be running)
 
-# Against PostgreSQL (matches CI)
-TEST_DATABASE_URL="postgresql+asyncpg://churnsense_user:changeme@localhost:5432/churnsense" \
-  ../.venv/bin/pytest tests/ -v --cov=app
-```
-
-### 4. Running Backend & Frontend Locally
 ```bash
-# Apply migrations (with PostgreSQL running)
 cd backend
 ../.venv/bin/alembic upgrade head
-
-# Start FastAPI backend
 ../.venv/bin/uvicorn app.main:app --reload --port 8000
+```
 
-# In another terminal, build/start Next.js frontend
+### 4. Frontend (in a second terminal)
+
+```bash
 cd frontend
 npm ci
 npm run dev
@@ -124,11 +168,12 @@ npm run dev
 
 ---
 
-## Inference API Usage
+## API Usage
 
-1. Authenticate (`POST /api/v1/auth/register` then `POST /api/v1/auth/login`) to obtain a Bearer `access_token` (refresh tokens are rejected on protected endpoints).
-2. Train and activate a model (`POST /api/v1/models/train`, `POST /api/v1/models/{id}/activate`).
-3. Run single-customer inference:
+1. **Authenticate:** `POST /api/v1/auth/register`, then `POST /api/v1/auth/login` to get an `access_token`. Refresh tokens are rejected on protected endpoints.
+2. **Prepare a model:** `POST /api/v1/models/train`, then `POST /api/v1/models/{id}/activate`.
+3. **Score a customer:**
+
 ```bash
 curl -X POST http://localhost:8000/api/v1/predictions/customer \
   -H "Authorization: Bearer <ACCESS_TOKEN>" \
@@ -147,40 +192,53 @@ curl -X POST http://localhost:8000/api/v1/predictions/customer \
     "threshold": 0.5
   }'
 ```
-4. Bulk CSV inference: `POST /api/v1/predictions/bulk` with `multipart/form-data` (`file`).
-5. Health probe: `GET /health` returns `{"status": "healthy", "version": "1.0.0"}`.
 
-See [`docs/api/README.md`](docs/api/README.md) for the full endpoint reference.
+| Endpoint | Purpose |
+|---|---|
+| `POST /api/v1/predictions/customer` | Single-customer prediction |
+| `POST /api/v1/predictions/bulk` | Bulk CSV prediction (`multipart/form-data`, field `file`) |
+| `GET /health` | Returns `{"status": "healthy", "version": "1.0.0"}` |
+
+Full reference: [`docs/api/README.md`](docs/api/README.md)
 
 ---
 
-## Docker & Compose
+## Testing and CI
 
 ```bash
-# Build all images (backend + frontend)
-docker compose build
+cd backend
 
-# Start PostgreSQL 15, FastAPI backend (runs alembic upgrade head), and Next.js frontend
-docker compose up -d
+# Default SQLite test mode
+../.venv/bin/pytest tests/ -v
 
-# Check container status and health
-docker compose ps
-
-# Stop and remove containers
-docker compose down
+# Against PostgreSQL (matches CI)
+TEST_DATABASE_URL="postgresql+asyncpg://churnsense_user:changeme@localhost:5432/churnsense" \
+  ../.venv/bin/pytest tests/ -v --cov=app
 ```
+
+[`ci.yml`](.github/workflows/ci.yml) runs on every push and pull request:
+
+| Job | Checks |
+|---|---|
+| `backend-tests` | Migrations and pytest with coverage against `postgres:15-alpine` |
+| `frontend-build` | `npm ci` and `npm run build` |
+| `docker-build` | Validates the Compose config and builds both images |
 
 ---
 
-## CI Workflow
+## Dataset
 
-[`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs on every `push` and `pull_request`:
-1. **`backend-tests`**: Starts a `postgres:15-alpine` service container with dummy credentials, installs `backend/requirements.txt` on Python 3.11, runs `alembic upgrade head`, and executes `pytest tests/ -v --cov=app` directly against PostgreSQL.
-2. **`frontend-build`**: Installs `frontend/` dependencies via `npm ci` and runs `npm run build`.
-3. **`docker-build`**: Validates `docker compose config -q` and builds both `./backend` and `./frontend` Docker images.
+The bundled demo data is **100% synthetic** (no real customer records). It is generated by [`scripts/generate_demo_data.py`](scripts/generate_demo_data.py) with a 21-column schema inspired by the public IBM Telco Customer Churn dataset.
+
+| File | Rows | `Churn=Yes` |
+|---|---|---|
+| `ml/data/synthetic/demo.csv` | 2,000 | 10.0% |
+| `ml/data/synthetic/demo_customers.csv` | 1,500 | 9.6% |
+
+Metrics obtained on this data show that the pipeline works; they do not indicate real-world performance. See [`ml/data/README.md`](ml/data/README.md).
 
 ---
 
 ## License
 
-[MIT License](LICENSE) — See `LICENSE` and [`ATTRIBUTIONS.md`](ATTRIBUTIONS.md) for third-party attributions.
+[MIT License](LICENSE). Third-party attributions are in [`ATTRIBUTIONS.md`](ATTRIBUTIONS.md).
